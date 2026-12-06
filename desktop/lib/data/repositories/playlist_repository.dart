@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show FlutterError;
 import 'package:flutter/services.dart' show rootBundle;
@@ -9,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../l10n/l10n.dart';
 import '../models/channel.dart';
 import '../models/settings_model.dart';
+import '../services/app_log.dart';
 import '../services/channel_arranger.dart';
 import '../services/m3u_parser.dart';
 import '../services/packaged_playlist.dart';
@@ -350,22 +352,40 @@ class PlaylistRepository {
         if (url.startsWith('asset://')) {
           bytes = await _loadAsset(url.substring('asset://'.length));
         } else if (url.startsWith('http://') || url.startsWith('https://')) {
-          final res = await http
-              .get(
-                Uri.parse(url),
-                headers: {
-                  if (source.playlistUserAgent != null)
-                    'User-Agent': source.playlistUserAgent!,
-                },
-              )
-              .timeout(const Duration(seconds: 15));
-          if (res.statusCode == 200) {
-            final body = decodePlaylistBytes(res.bodyBytes);
-            bytes = utf8.encode(
-              source.builtIn && url.startsWith('https://')
-                  ? PublicTv.catalog(source.id, body)
-                  : body,
-            );
+          final request = http.Request('GET', Uri.parse(url));
+          final ua = source.playlistUserAgent;
+          if (ua != null) request.headers['User-Agent'] = ua;
+          final client = http.Client();
+          try {
+            final response = await client
+                .send(request)
+                .timeout(const Duration(seconds: 15));
+            if (response.statusCode == 200) {
+              // Тело ограничено, как и XMLTV-загрузка: испорченный сервер или
+              // чужой редирект не должны выесть всю память приложения.
+              final builder = BytesBuilder(copy: false);
+              await for (final chunk in response.stream.timeout(
+                const Duration(seconds: 20),
+              )) {
+                builder.add(chunk);
+                if (builder.length > 64 * 1024 * 1024) {
+                  throw const FormatException(
+                    'Playlist download is too large',
+                  );
+                }
+              }
+              final body = decodePlaylistBytes(builder.toBytes());
+              bytes = utf8.encode(
+                source.builtIn && url.startsWith('https://')
+                    ? PublicTv.catalog(source.id, body)
+                    : body,
+              );
+            } else {
+              // Тело ошибки не читаем, но соединение не держим открытым.
+              await response.stream.listen(null).cancel();
+            }
+          } finally {
+            client.close();
           }
         } else {
           final path = url.startsWith('file://')
@@ -375,8 +395,10 @@ class PlaylistRepository {
         }
         final parsed = _parsePlaylist(bytes, source);
         if (parsed.isNotEmpty) return parsed;
-      } catch (_) {
-        // Try the next URL before falling back to the cached source.
+      } catch (error) {
+        // Пробуем следующий URL, прежде чем откатиться к кэшированному
+        // источнику; причина видна только при SIMPLETV_LOG=1.
+        AppLog.write('Playlist source ${source.id} [$url]: $error');
       }
     }
     return [];
