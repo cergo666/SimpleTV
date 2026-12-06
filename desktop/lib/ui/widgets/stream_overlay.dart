@@ -27,7 +27,7 @@ class StreamOverlay extends StatelessWidget {
           border: Border.all(color: AppColors.border),
           boxShadow: const [
             BoxShadow(
-              color: Colors.black54,
+              color: AppColors.scrim,
               blurRadius: 24,
               offset: Offset(0, 10),
             ),

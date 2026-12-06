@@ -41,7 +41,7 @@ void main() async {
     size: Size(1280, 720),
     minimumSize: Size(960, 600),
     center: true,
-    backgroundColor: Colors.black,
+    backgroundColor: AppColors.videoBackdrop,
     skipTaskbar: false,
     title: 'SimpleTV',
   );

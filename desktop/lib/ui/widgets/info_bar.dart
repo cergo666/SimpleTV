@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../../l10n/l10n.dart';
 import '../theme/theme.dart';
@@ -10,8 +9,6 @@ class InfoBar extends StatelessWidget {
   final PlayerViewModel vm;
 
   const InfoBar({super.key, required this.vm});
-
-  String _formatTime(DateTime dt) => DateFormat('HH:mm').format(dt);
 
   String? _codec(String? value) => switch (value) {
     'h264' => 'H.264',
@@ -75,7 +72,7 @@ class InfoBar extends StatelessWidget {
           border: Border.all(color: AppColors.border),
           boxShadow: const [
             BoxShadow(
-              color: Colors.black54,
+              color: AppColors.scrim,
               blurRadius: 20,
               offset: Offset(0, 8),
             ),
@@ -193,7 +190,7 @@ class InfoBar extends StatelessWidget {
               Row(
                 children: [
                   Text(
-                    '${_formatTime(curProg.start)} - ${_formatTime(curProg.stop)}',
+                    '${formatClockTime(curProg.start)} - ${formatClockTime(curProg.stop)}',
                     style: TextStyle(
                       fontSize: AppType.body,
                       fontWeight: FontWeight.bold,
@@ -230,7 +227,7 @@ class InfoBar extends StatelessWidget {
               Row(
                 children: [
                   Text(
-                    L10n.t.nextAt(_formatTime(nextProg.start)),
+                    L10n.t.nextAt(formatClockTime(nextProg.start)),
                     style: const TextStyle(
                       fontSize: AppType.caption,
                       color: AppColors.textMuted,

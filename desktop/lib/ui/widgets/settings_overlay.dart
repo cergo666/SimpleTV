@@ -293,7 +293,7 @@ class _SettingsOverlayState extends State<SettingsOverlay> {
           border: Border.all(color: AppColors.border),
           boxShadow: const [
             BoxShadow(
-              color: Colors.black54,
+              color: AppColors.scrim,
               blurRadius: 28,
               offset: Offset(0, 12),
             ),
@@ -409,7 +409,7 @@ class _SettingsOverlayState extends State<SettingsOverlay> {
                                   ),
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: AppSpace.sm,
-                                    vertical: 1,
+                                    vertical: AppSpace.xs,
                                   ),
                                   decoration: BoxDecoration(
                                     color: AppColors.surfaceLight,
@@ -587,7 +587,8 @@ class _SettingsOverlayState extends State<SettingsOverlay> {
                   ),
                   const SizedBox(height: AppSpace.sm),
                   Wrap(
-                    spacing: 8,
+                    spacing: AppSpace.sm,
+                    runSpacing: AppSpace.sm,
                     children: [null, '16:9', '4:3', '16:10', '21:9'].map((
                       ratio,
                     ) {

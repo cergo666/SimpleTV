@@ -45,7 +45,7 @@ class DesktopAppBar extends StatelessWidget {
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.5),
+            color: AppColors.shadow,
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
@@ -351,7 +351,7 @@ class DesktopAppBar extends StatelessWidget {
                     ),
                     activeTrackColor: AppColors.accentLight,
                     inactiveTrackColor: AppColors.surfaceLight,
-                    thumbColor: Colors.white,
+                    thumbColor: AppColors.text,
                   ),
                   child: Slider(
                     value: currentVol.clamp(0.0, 100.0),

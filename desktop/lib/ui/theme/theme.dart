@@ -101,6 +101,27 @@ class AppColors {
   static const Color red = Color(0xFFEF4444);
   static const Color green = Color(0xFF10B981);
   static const Color border = Color(0xFF1E293B);
+
+  // Затемнения и тени поверх видео. Заменяют сырые Colors.black45/54/87
+  // и Colors.white в UI: значения совпадают с исходными, чтобы внешний
+  // вид не менялся.
+  /// Чистый чёрный: фон видеоповерхности и нативного окна.
+  static const Color videoBackdrop = Color(0xFF000000);
+
+  /// 45% — подложка спиннера буферизации.
+  static const Color scrimSoft = Color(0x73000000);
+
+  /// 54% — barriers оверлеев и тени карточек (инфобар, источники, настройки).
+  static const Color scrim = Color(0x8A000000);
+
+  /// 87% — быстрый ввод номера канала и индикатор громкости.
+  static const Color scrimHeavy = Color(0xDE000000);
+
+  /// 50% — тень верхней панели.
+  static const Color shadow = Color(0x80000000);
+
+  /// 70% — тень панели плейлиста и затемнение диалога обновления.
+  static const Color shadowStrong = Color(0xB3000000);
 }
 
 /// Одна шкала радиусов: 4 / 8 / 12 / 16.

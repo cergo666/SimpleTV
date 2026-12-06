@@ -16,14 +16,17 @@ String _groupLabel(String group) => switch (group) {
   FilterKeys.all => L10n.t.all,
   FilterKeys.favourites => L10n.t.favourites,
   FilterKeys.recent => L10n.t.recent,
-  // «Общие» — имя группы из данных плейлиста, а не значение фильтра
-  'Общие' => L10n.t.groupGeneric,
-  'General' => L10n.t.groupGeneric,
-  _ => group,
+  // Имена групп из данных плейлиста («Общие», «Федеральные»…) локализуются
+  // общим groupLabel; остальные показываются как есть.
+  _ => groupLabel(group),
 };
 
 /// Русская плюрализация выполняется ICU-правилами в ARB.
 String _channelsCount(int n) => L10n.t.channelsCount(n);
+
+/// Высота строки телегида: используется и для extent прокрутки к «сейчас»,
+/// и для itemExtent списка — рассинхрон уводил бы прокрутку мимо строки.
+const _kScheduleItemExtent = 38.0;
 
 class PlaylistOverlay extends StatefulWidget {
   final PlayerViewModel vm;
@@ -75,7 +78,7 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
     final preview = widget.vm.previewChannel ?? channels.firstOrNull;
 
     return Scaffold(
-      backgroundColor: Colors.black54,
+      backgroundColor: AppColors.scrim,
       body: Center(
         child: Container(
           width: MediaQuery.of(context).size.width * 0.94,
@@ -87,7 +90,7 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
             border: Border.all(color: AppColors.border, width: 1.2),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.7),
+                color: AppColors.shadowStrong,
                 blurRadius: 24,
                 spreadRadius: 4,
                 offset: const Offset(0, 8),
@@ -786,10 +789,11 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
                       setState(() => _selectedProgramme = currentProg);
                       if (_scheduleScrollCtrl.hasClients) {
                         _scheduleScrollCtrl.jumpTo(
-                          (schedule.indexOf(currentProg) * 38.0).clamp(
-                            0.0,
-                            _scheduleScrollCtrl.position.maxScrollExtent,
-                          ),
+                          (schedule.indexOf(currentProg) * _kScheduleItemExtent)
+                              .clamp(
+                                0.0,
+                                _scheduleScrollCtrl.position.maxScrollExtent,
+                              ),
                         );
                       }
                     },
@@ -828,8 +832,8 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
                 const SizedBox(width: AppSpace.sm),
                 Expanded(
                   child: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
+                    spacing: AppSpace.sm,
+                    runSpacing: AppSpace.sm,
                     children: List.generate(channel.variants.length, (i) {
                       final v = channel.variants[i];
                       final playback = widget.vm.playbackInfo;
@@ -943,7 +947,7 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
                     Row(
                       children: [
                         Text(
-                          '${_formatTime(displayedProg.start)} — ${_formatTime(displayedProg.stop)}',
+                          '${formatClockTime(displayedProg.start)} — ${formatClockTime(displayedProg.stop)}',
                           style: TextStyle(
                             color: AppColors.accentLight,
                             fontSize: AppType.body,
@@ -1034,7 +1038,7 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
                 )
               : ListView.builder(
                   controller: _scheduleScrollCtrl,
-                  itemExtent: 38,
+                  itemExtent: _kScheduleItemExtent,
                   padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
                   itemCount: schedule.length,
                   itemBuilder: (context, i) {
@@ -1075,7 +1079,7 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
                               SizedBox(
                                 width: 55,
                                 child: Text(
-                                  _formatTime(p.start),
+                                  formatClockTime(p.start),
                                   style: TextStyle(
                                     color: isLive
                                         ? AppColors.green
@@ -1119,11 +1123,5 @@ class _PlaylistOverlayState extends State<PlaylistOverlay> {
         ),
       ],
     );
-  }
-
-  String _formatTime(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
   }
 }
