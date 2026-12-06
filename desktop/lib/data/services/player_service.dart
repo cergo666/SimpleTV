@@ -82,6 +82,15 @@ class PlaybackInfo {
 }
 
 class PlayerService {
+  /// Живые HLS-потоки иногда не отвечают на loadfile бесконечно долго: без
+  /// границы попытка висела бы вечно, а failover не запускался бы.
+  static const _openTimeout = Duration(seconds: 15);
+
+  /// Бюджет закрытия окна (4 c в main_screen): зависшие open/dispose
+  /// обрываются раньше, чем процесс принудительно завершится.
+  static const _shutdownOpenTimeout = Duration(milliseconds: 1500);
+  static const _shutdownDisposeTimeout = Duration(milliseconds: 1500);
+
   late final Player player;
   late final VideoController controller;
   bool _isInitialized = false;
@@ -242,7 +251,21 @@ class PlayerService {
           variantIndex: variantIndex,
           archive: archive,
           defaultUserAgent: defaultUserAgent,
+        ).timeout(_openTimeout);
+      } on TimeoutException {
+        if (attemptId != _requestedAttempt || _stateController.isClosed) {
+          return;
+        }
+        // Мёртвый поток не открылся за отведённое время: сообщаем ошибкой,
+        // чтобы watchdog/view-model перевели канал на следующий источник.
+        _diagnostic('open timed out after ${_openTimeout.inSeconds}s');
+        _acceptPlayerEvents = false;
+        _info = _info.copyWith(
+          error: L10n.t.openStreamError,
+          isPlaying: false,
+          isBuffering: false,
         );
+        _stateController.add(_info);
       } catch (error) {
         if (attemptId != _requestedAttempt || _stateController.isClosed) return;
         _diagnostic('open raised ${error.runtimeType}');
@@ -511,11 +534,23 @@ class PlayerService {
     );
     _subscriptions.clear();
     try {
-      await _pendingOpen;
+      // Зависший open не должен блокировать закрытие окна: main_screen даёт
+      // shutdown 4 секунды, оставляем запас на dispose.
+      await _pendingOpen.timeout(_shutdownOpenTimeout);
+    } on TimeoutException {
+      _diagnostic('pending open did not finish during shutdown');
+    } catch (_) {
+      // Ошибка открыта уже сообщена через stateStream; здесь важно лишь
+      // дождаться завершения и освободить плеер.
     } finally {
       try {
-        if (_isInitialized) await player.dispose();
+        if (_isInitialized) {
+          await player.dispose().timeout(_shutdownDisposeTimeout);
+        }
         _diagnostic('player disposed before closing the window');
+      } on TimeoutException {
+        // mpv-поток завис намертво; процесс и так завершается через exit(0).
+        _diagnostic('player dispose timed out; exiting anyway');
       } finally {
         await _stateController.close();
       }
