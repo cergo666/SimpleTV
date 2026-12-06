@@ -586,6 +586,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get groupGeneric => 'General';
 
   @override
+  String get groupFederal => 'Federal';
+
+  @override
   String aspectFormat(Object ratio) {
     return 'Aspect ratio: $ratio';
   }

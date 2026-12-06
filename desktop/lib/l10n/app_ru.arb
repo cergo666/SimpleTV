@@ -194,6 +194,7 @@
   "playlistUrlHint": "https://example.com/playlist.m3u",
   "invalidUrl": "Введите корректный адрес http(s)",
   "groupGeneric": "Общие",
+  "groupFederal": "Федеральные",
   "aspectFormat": "Формат экрана: {ratio}",
   "archiveUnavailableSources": "Архив недоступен у источников канала",
   "streamPlayingConfirmed": "Воспроизведение подтверждено",

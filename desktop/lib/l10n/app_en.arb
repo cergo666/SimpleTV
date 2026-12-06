@@ -180,6 +180,7 @@
   "playlistUrlHint": "https://example.com/playlist.m3u",
   "invalidUrl": "Enter a valid http(s) address",
   "groupGeneric": "General",
+  "groupFederal": "Federal",
   "aspectFormat": "Aspect ratio: {ratio}",
   "archiveUnavailableSources": "Archive is unavailable in the channel sources",
   "streamPlayingConfirmed": "Playback confirmed",

@@ -593,6 +593,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get groupGeneric => 'Общие';
 
   @override
+  String get groupFederal => 'Федеральные';
+
+  @override
   String aspectFormat(Object ratio) {
     return 'Формат экрана: $ratio';
   }

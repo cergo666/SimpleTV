@@ -1130,6 +1130,12 @@ abstract class AppLocalizations {
   /// **'Общие'**
   String get groupGeneric;
 
+  /// No description provided for @groupFederal.
+  ///
+  /// In ru, this message translates to:
+  /// **'Федеральные'**
+  String get groupFederal;
+
   /// No description provided for @aspectFormat.
   ///
   /// In ru, this message translates to:
