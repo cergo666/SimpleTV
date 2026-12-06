@@ -145,6 +145,10 @@ class PlayerViewModel extends ChangeNotifier {
   bool _hasPlaybackProgress = false;
   final Set<int> _failedVariantsForCurrent = {};
 
+  /// Монотонный счётчик id кастомных источников: `sources.length` внутри
+  /// цикла растёт, но после removeCustomSource может совпасть с прошлым id.
+  int _customSourceSeq = 0;
+
   void reapplyArrangerOptions() {
     _channels = playlistRepo.arrange(settings.arrangerOptions);
     _previewChannel = null;
@@ -217,7 +221,7 @@ class PlayerViewModel extends ChangeNotifier {
       final base = name.trim().isEmpty ? L10n.t.customSource : name.trim();
       sources.add(
         SourceConfig(
-          id: 'custom_${stamp}_${sources.length}',
+          id: 'custom_${stamp}_${_customSourceSeq++}',
           name: uniqueName(base),
           urls: [url.trim()],
           kind: StreamKind.generic,
@@ -350,7 +354,11 @@ class PlayerViewModel extends ChangeNotifier {
 
   Future<void> refreshPlaylists() async {
     await _loadPlaylists(true);
-    if (!_disposed) unawaited(refreshEpg(showProgress: false));
+    // force: false — иначе каждый ручной «Применить плейлисты» обнуляет
+    // интервал epgRefreshHours и тянет EPG после каждого обновления.
+    if (!_disposed) {
+      unawaited(refreshEpg(showProgress: false, force: false));
+    }
   }
 
   Future<void> _loadPlaylists(bool playFirstWhenDone) async {
@@ -531,7 +539,12 @@ class PlayerViewModel extends ChangeNotifier {
     _playbackInfo = info;
     final error = info.error;
     if (error != null) {
-      _handleStreamFailure(channel, info.variantIndex, error);
+      _handleStreamFailure(
+        channel,
+        info.variantIndex,
+        error,
+        failedAttempt: info.attemptId,
+      );
     } else if (info.position > Duration.zero &&
         info.position != previous.position) {
       if (!_hasPlaybackProgress) {
@@ -564,6 +577,7 @@ class PlayerViewModel extends ChangeNotifier {
         info.variantIndex,
         L10n.t.playbackTimeout,
         timedOut: true,
+        failedAttempt: attemptId,
       );
     });
   }
@@ -573,7 +587,14 @@ class PlayerViewModel extends ChangeNotifier {
     int failedIndex,
     String reason, {
     bool timedOut = false,
+    int? failedAttempt,
   }) {
+    // Отказ засчитывается только текущей попытке: запоздавшее событие
+    // от старого open (после таймаута или failover) не должно ни гасить
+    // watchdog новой попытки, ни двигать _attemptId.
+    if (failedAttempt != null && failedAttempt != _playbackInfo.attemptId) {
+      return;
+    }
     _stallTimer?.cancel();
     if (_disposed ||
         channel.variants.isEmpty ||
