@@ -19,6 +19,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
+  // Flutter 3.35+ объединяет потоки UI и platform на Windows по умолчанию.
+  // В этой модели переключение полноэкранного режима через window_manager
+  // (SC_MAXIMIZE + смена стилей окна) останавливает конвейер отрисовки:
+  // видео замирает, звук продолжает идти. Возвращаем раздельные потоки,
+  // как было до 3.35, пока window_manager/media_kit не адаптируются.
+  // См. https://github.com/flutter/flutter/issues/176088
+  project.set_ui_thread_policy(flutter::UIThreadPolicy::RunOnSeparateThread);
+
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
