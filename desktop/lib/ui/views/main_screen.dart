@@ -57,6 +57,8 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
       // Один сбойный файл не должен отменять импорт остальных
       try {
         const maxSize = 16 * 1024 * 1024;
+        // FileEntity.length() может вернуть null (платформа не смогла
+        // определить размер) — тогда сработает проверка bytes.length ниже.
         if ((await item.file.length() ?? 0) > maxSize) continue;
         final bytes = await item.file.readAsBytes();
         if (bytes.length > maxSize) continue;
@@ -83,7 +85,12 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
       for (final source in widget.vm.settings.sources) ...source.urls,
     });
     if (!mounted || _closing) return;
-    await widget.vm.refreshPlaylists();
+    // Сбой фонового обновления плейлистов не должен ронять приложение.
+    try {
+      await widget.vm.refreshPlaylists();
+    } catch (error) {
+      stderr.writeln('[SimpleTV] Playlist refresh after import: $error');
+    }
   }
 
   @override
@@ -115,8 +122,9 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
     try {
       await widget.vm.shutdown().timeout(const Duration(seconds: 4));
     } catch (error) {
+      // Окно уже закрывается: зависание плеера не должно превращать штатный
+      // выход в аварийный код возврата.
       stderr.writeln('[SimpleTV] Player shutdown: ${error.runtimeType}');
-      exit(1);
     }
     // Destroying the GTK window can abort in Flutter's implicit-view teardown
     // even after libmpv releases its video output and event callback.
@@ -142,7 +150,9 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
     final vm = widget.vm;
     final info = vm.playbackInfo;
     final ch = info.channel;
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    // До первого кадра оверлей может ещё не иметь RenderBox — меню не покажем.
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (overlay is! RenderBox) return;
 
     showMenu<String>(
       context: context,
@@ -399,7 +409,10 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
     return DropTarget(
       acceptedKinds: const {DropItemKind.file},
       onDrop: (details) => _pendingImport = _pendingImport.whenComplete(
-        () => _importPlaylists(details),
+        () => _importPlaylists(details).catchError((Object error) {
+          // Цепочка импорта не должна нести исключение в следующий drop.
+          stderr.writeln('[SimpleTV] Playlist import: $error');
+        }),
       ),
       onEnter: (_) => setState(() => _dropActive = true),
       onLeave: () => setState(() => _dropActive = false),
@@ -420,7 +433,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
         child: MouseRegion(
           onHover: (_) => _onMouseMove(),
           child: Scaffold(
-            backgroundColor: Colors.black,
+            backgroundColor: AppColors.videoBackdrop,
             body: Column(
               children: [
                 // Верхняя панель управления десктопной версии
@@ -499,7 +512,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                           child: Container(
                             padding: const EdgeInsets.all(AppSpace.xl),
                             decoration: BoxDecoration(
-                              color: Colors.black45,
+                              color: AppColors.scrimSoft,
                               borderRadius: BorderRadius.circular(
                                 AppRadius.card,
                               ),
@@ -641,7 +654,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                         Positioned.fill(
                           child: IgnorePointer(
                             child: ColoredBox(
-                              color: Colors.black54,
+                              color: AppColors.scrim,
                               child: Center(
                                 child: Text(
                                   L10n.t.dropToAdd,
@@ -661,7 +674,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                               vertical: AppSpace.lg,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.black87,
+                              color: AppColors.scrimHeavy,
                               borderRadius: BorderRadius.circular(
                                 AppRadius.card,
                               ),
@@ -675,7 +688,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                               style: const TextStyle(
                                 fontSize: AppType.hero,
                                 fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                                color: AppColors.text,
                               ),
                             ),
                           ),
@@ -690,7 +703,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                               vertical: AppSpace.lg,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.black87,
+                              color: AppColors.scrimHeavy,
                               borderRadius: BorderRadius.circular(
                                 AppRadius.panel,
                               ),
@@ -704,7 +717,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                                       : (vm.volumeOverlay! > 50
                                             ? Icons.volume_up
                                             : Icons.volume_down),
-                                  color: Colors.white,
+                                  color: AppColors.text,
                                   size: 28,
                                 ),
                                 const SizedBox(width: AppSpace.md),
@@ -713,7 +726,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                                   style: const TextStyle(
                                     fontSize: AppType.title,
                                     fontWeight: FontWeight.bold,
-                                    color: Colors.white,
+                                    color: AppColors.text,
                                   ),
                                 ),
                               ],
@@ -741,7 +754,7 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                             child: Text(
                               vm.toast!,
                               style: const TextStyle(
-                                color: Colors.white,
+                                color: AppColors.text,
                                 fontSize: AppType.body,
                               ),
                             ),
