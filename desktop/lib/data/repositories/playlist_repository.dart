@@ -369,9 +369,7 @@ class PlaylistRepository {
               )) {
                 builder.add(chunk);
                 if (builder.length > 64 * 1024 * 1024) {
-                  throw const FormatException(
-                    'Playlist download is too large',
-                  );
+                  throw const FormatException('Playlist download is too large');
                 }
               }
               final body = decodePlaylistBytes(builder.toBytes());
