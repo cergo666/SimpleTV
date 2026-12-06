@@ -358,6 +358,9 @@ DateTime? parseXmltvDate(String? value) {
     part(5),
     part(6),
   );
+  // XMLTV DTD: «You can also append a timezone to the end; if no explicit
+  // timezone is given, UTC is assumed» — дата без смещения трактуется как UTC
+  // и переводится в локальную зону.
   if (match[7] == null) return utc.toLocal();
   final offset = Duration(hours: part(8), minutes: part(9));
   return (match[7] == '-' ? utc.add(offset) : utc.subtract(offset)).toLocal();
