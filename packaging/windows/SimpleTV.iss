@@ -1,7 +1,7 @@
 ; Inno Setup Script for SimpleTV Desktop (Windows x64)
 ; build-windows-packages.ps1 passes the real version from version.properties.
 #ifndef AppVersion
-  #define AppVersion "1.3.1"
+  #define AppVersion "1.4.0"
 #endif
 
 #ifndef SourceDir
