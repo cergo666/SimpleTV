@@ -151,7 +151,8 @@ class PlayerService {
       configuration: const VideoControllerConfiguration(
         // Вывод кадра в текстуру — через GPU. Аппаратный декодер включаем в
         // безопасном режиме: auto-safe сам откатывается на software, если
-        // конкретный поток или кодек не поддерживается драйвером.
+        // конкретный поток или кодек не поддерживается драйвером. VAAPI в
+        // комплектном libmpv включается сборкой packaging/linux/build-linux-mpv.sh.
         enableHardwareAcceleration: true,
         hwdec: 'auto-safe',
       ),

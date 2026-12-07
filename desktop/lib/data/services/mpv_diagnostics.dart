@@ -51,6 +51,11 @@ String? classifyMpvMessage(String message) {
       text.contains('decoder not found')) {
     return 'decoder unavailable';
   }
+  if (text.contains('hwdec') ||
+      text.contains('vaapi') ||
+      text.contains('hardware decoding')) {
+    return 'hardware decoding message';
+  }
   if (text.contains('error while decoding') ||
       text.contains('invalid nal') ||
       text.contains('non-existing pps') ||

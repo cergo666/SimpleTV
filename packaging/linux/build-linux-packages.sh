@@ -75,6 +75,14 @@ while read -r soname source; do
     libGL*|libEGL*|libgbm*|libdrm*|libvulkan*|libX*|libxcb*|libwayland*|\
     libglib*|libgio*|libgobject*|libgmodule*|libpango*|libcairo*|libfontconfig*|libfreetype*|libharfbuzz*|\
     libasound*|libpulse*|libsystemd*|libdbus*) continue ;;
+    # libva обязана идти в паре с VAAPI-драйвером хоста (iHD/radeonsi), поэтому
+    # системенную копию не затеняем: запасная кладётся в lib/fallback, и раннер
+    # подгружает её до загрузки libmpv, только если в системе libva нет.
+    libva*)
+      mkdir -p "$DIST_DIR/lib/fallback"
+      cp -L "$source" "$DIST_DIR/lib/fallback/$soname"
+      patchelf --set-rpath '$ORIGIN' "$DIST_DIR/lib/fallback/$soname"
+      continue ;;
   esac
   cp -L "$source" "$DIST_DIR/lib/$soname"
   patchelf --set-rpath '$ORIGIN' "$DIST_DIR/lib/$soname"

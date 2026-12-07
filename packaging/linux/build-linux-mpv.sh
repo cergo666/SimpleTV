@@ -7,9 +7,9 @@ JOBS="${SIMPLETV_BUILD_JOBS:-$(nproc)}"
 # Component recipes: bump the revision when build flags change. Versions live
 # in the fetch URLs below; comments and unrelated script edits deliberately do
 # not invalidate the cached media prefix.
-FFMPEG_RECIPE="1:ffmpeg-8.1.3:shared,gnutls,libxml2,zlib"
+FFMPEG_RECIPE="2:ffmpeg-8.1.3:shared,gnutls,libxml2,zlib,vaapi"
 LIBPLACEBO_RECIPE="1:libplacebo-7.387.0:opengl,shaderc,no-vulkan"
-MPV_RECIPE="1:mpv-0.42.0:libmpv,plain-gl,alsa,pulse:$FFMPEG_RECIPE:$LIBPLACEBO_RECIPE"
+MPV_RECIPE="2:mpv-0.42.0:libmpv,plain-gl,alsa,pulse,drm,egl,vaapi:$FFMPEG_RECIPE:$LIBPLACEBO_RECIPE"
 
 needs_build() {
   local stamp="$1" recipe="$2" artifact="$3"
@@ -53,6 +53,7 @@ if [[ "$need_ffmpeg" == true ]]; then
     cd "$WORK/ffmpeg"
     ./configure --prefix="$PREFIX" --disable-static --enable-shared \
       --disable-autodetect --enable-gnutls --enable-libxml2 --enable-zlib \
+      --enable-vaapi \
       --disable-programs --disable-doc --disable-debug
     make -j"$JOBS" install >"$WORK/ffmpeg-build.log" 2>&1 || { tail -n 100 "$WORK/ffmpeg-build.log"; exit 1; }
   )
@@ -96,9 +97,14 @@ if [[ "$need_mpv" == true ]]; then
   echo "Building mpv 0.42.0..."
   fetch_source https://codeload.github.com/mpv-player/mpv/tar.gz/b0841e8c4d156b8403dc1876c4cbd9011eb583f3 \
     a4a79fa6ca728762ac407734b0f93dbcbba250c3bb3bf97b77a342042be802e4 mpv
+  # VAAPI: аппаратное декодирование через видеодрайвер хоста (Intel/AMD).
+  # drm+egl нужны mpv для zero-copy интеропа VAAPI-поверхностей с GL-контекстом
+  # libmpv render API (то, как видео выводит media_kit); vaapi-drm работает и
+  # на X11, и на Wayland, открывая /dev/dri/renderDXX напрямую.
   meson setup "$WORK/mpv-build" "$WORK/mpv" --prefix "$PREFIX" --libdir lib \
     --buildtype release --wrap-mode nodownload -Dauto_features=disabled \
-    -Dgpl=false -Dcplayer=false -Dlibmpv=true -Dplain-gl=enabled -Dalsa=enabled -Dpulse=enabled
+    -Dgpl=false -Dcplayer=false -Dlibmpv=true -Dplain-gl=enabled -Dalsa=enabled -Dpulse=enabled \
+    -Ddrm=enabled -Degl=enabled -Dvaapi=enabled -Dvaapi-drm=enabled
   meson compile -C "$WORK/mpv-build" -j "$JOBS"
   meson install -C "$WORK/mpv-build"
   cp "$WORK/mpv/LICENSE.LGPL" "$PREFIX/licenses/mpv-LGPL.txt"

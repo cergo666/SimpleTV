@@ -2,11 +2,19 @@
 
 #include <flutter_linux/flutter_linux.h>
 #include <cstdio>
+#include <dlfcn.h>
+#include <limits.h>
+#include <string>
+#include <unistd.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -14,6 +22,45 @@ struct _MyApplication {
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// libmpv линкуется с libva ради аппаратного декодирования (VAAPI). libva обязана
+// быть той же сборки, что и VAAPI-драйвер хоста (iHD/radeonsi), поэтому
+// системенную копию не затеняем bundled-версией из lib/. Копии из lib/fallback
+// подгружаем до того, как что-либо загрузит libmpv, и только если libva в
+// системе не установлена вовсе — иначе libmpv вообще не загрузился бы. Драйвера
+// в этом случае в системе тоже нет, так что mpv честно откатится на программное
+// декодирование (hwdec=auto-safe).
+static void preload_vaapi_fallback() {
+  static const char* const system_dirs[] = {
+    "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib",
+  };
+  bool system_libva = true;
+  for (const char* const name : {"libva.so.2", "libva-drm.so.2"}) {
+    bool found = false;
+    for (const char* const dir : system_dirs) {
+      const std::string candidate = std::string(dir) + "/" + name;
+      if (g_file_test(candidate.c_str(), G_FILE_TEST_EXISTS)) {
+        found = true;
+        break;
+      }
+    }
+    system_libva = system_libva && found;
+  }
+  if (system_libva) return;
+
+  char executable[PATH_MAX];
+  const ssize_t length =
+      readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+  if (length <= 0) return;
+  executable[length] = '\0';
+  const std::string base =
+      std::string(executable).substr(0, std::string(executable).rfind('/'));
+  for (const char* const name : {"libva.so.2", "libva-drm.so.2"}) {
+    const std::string path = base + "/lib/fallback/" + name;
+    if (g_file_test(path.c_str(), G_FILE_TEST_EXISTS))
+      dlopen(path.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+  }
+}
 
 static gint video_renderer = 0;
 static GPrintFunc previous_print_handler = nullptr;
@@ -155,6 +202,7 @@ static void my_application_startup(GApplication* application) {
   // Perform any actions required at application startup.
 
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  preload_vaapi_fallback();
   previous_print_handler = g_set_print_handler(capture_video_renderer);
   previous_error_handler = g_set_printerr_handler(capture_video_renderer_error);
 }

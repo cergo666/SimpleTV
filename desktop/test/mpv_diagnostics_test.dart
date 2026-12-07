@@ -25,4 +25,17 @@ void main() {
     expect(classifyMpvMessage('Setting protocol whitelist=http,tls'), isNull);
     expect(classifyMpvMessage('TLS handshake failed'), 'TLS error');
   });
+
+  test('mpv diagnostics report hardware decoding fallbacks', () {
+    expect(
+      classifyMpvMessage(
+        'h264: Failed setup for format vaapi: hwaccel initialisation returned error.',
+      ),
+      'hardware decoding message',
+    );
+    expect(
+      classifyMpvMessage('Using hardware decoding (vaapi-copy).'),
+      'hardware decoding message',
+    );
+  });
 }

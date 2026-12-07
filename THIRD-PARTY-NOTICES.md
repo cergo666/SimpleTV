@@ -13,6 +13,11 @@ packages also contain third-party components with their own licenses.
 - **libplacebo** — LGPL-2.1-or-later. Built from source because mpv 0.42 needs
   at least 7.387 while Ubuntu 24.04 ships 6.338; the license text is shipped as
   `licenses/libplacebo-LGPL.txt`.
+- **libva**, **libdisplay-info** — MIT. Copied from the build distribution and
+  linked by the bundled libmpv for VAAPI hardware decoding. At runtime the
+  host's own libva is preferred (it must match the host's VAAPI driver); the
+  bundled libva copies in `lib/fallback` are only preloaded when the host has
+  no libva at all.
 - **GTK 3**, **GLib**, **GnuTLS**, **libxml2** and other system libraries —
   provided by the target distribution under their own licenses.
 

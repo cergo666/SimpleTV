@@ -4,7 +4,7 @@ set -euo pipefail
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   ca-certificates libgtk-3-0t64 libegl1 libgles2 libgl1 libgl1-mesa-dri \
-  libasound2t64 libpulse0 xvfb xauth openbox wmctrl python3
+  libasound2t64 libpulse0 libva2 libva-drm2 xvfb xauth openbox wmctrl python3
 cd "$(mktemp -d)"
 tar -xzf "/packages/SimpleTV-$STV_VERSION-linux-x64.tar.gz"
 appimage="/packages/SimpleTV-$STV_VERSION-x86_64.AppImage"
