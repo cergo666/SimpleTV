@@ -249,9 +249,13 @@ Future<_EpgIndex> _readXmltv(String url, List<Channel> channels) async {
   final looseNames = <String, String>{};
   final programmes = <String, List<Programme>>{};
   final matchingIds = <String>{...wantedIds.nonNulls};
-  final chunks = Stream<List<int>>.fromIterable(_chunks(bytes));
   final isGzip = bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-  final records = (isGzip ? chunks.transform(gzip.decoder) : chunks)
+  // Сжатый XMLTV может быть gzip-бомбой: ограничиваем и распакованный объём.
+  final decoded = isGzip
+      ? _gunzipBounded(bytes, _maxExpandedXmltvBytes)
+      : bytes;
+  final chunks = Stream<List<int>>.fromIterable(_chunks(decoded));
+  final records = chunks
       .transform(const Utf8Decoder(allowMalformed: true))
       .toXmlEvents(validateNesting: true)
       .selectSubtreeEvents(
@@ -328,6 +332,40 @@ Future<Uint8List> _download(http.Client client, String url) async {
     }
   }
   return bytes.takeBytes();
+}
+
+/// Ограничение распакованного XMLTV: сжатый документ может быть gzip-бомбой.
+const _maxExpandedXmltvBytes = 256 * 1024 * 1024;
+
+Uint8List _gunzipBounded(Uint8List bytes, int maxBytes) {
+  final output = BytesBuilder(copy: false);
+  var total = 0;
+  final sink = gzip.decoder.startChunkedConversion(
+    _CollectingSink((chunk) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        throw const FormatException('XMLTV expands too much');
+      }
+      output.add(chunk);
+    }),
+  );
+  for (final chunk in _chunks(bytes)) {
+    sink.add(chunk);
+  }
+  sink.close();
+  return output.takeBytes();
+}
+
+class _CollectingSink implements Sink<List<int>> {
+  _CollectingSink(this._add);
+
+  final void Function(List<int>) _add;
+
+  @override
+  void add(List<int> data) => _add(data);
+
+  @override
+  void close() {}
 }
 
 Iterable<Uint8List> _chunks(Uint8List bytes) sync* {

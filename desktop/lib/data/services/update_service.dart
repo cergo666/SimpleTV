@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
 
 class AppUpdate {
   final String version;
@@ -73,16 +72,15 @@ class UpdateService {
   ) async {
     final url = update.assets[assetName];
     if (url == null) throw StateError('Release asset not found: $assetName');
-    final directory = await getTemporaryDirectory();
-    final target = File('${directory.path}${Platform.pathSeparator}$assetName');
     final expected = await _checksum(update, assetName);
     if (expected == null) {
       throw const FormatException('Missing SHA256SUMS');
     }
-    if (await target.exists() && await _sha256(target) == expected) {
-      onProgress(1);
-      return target;
-    }
+    // Приватный одноразовый каталог: предсказуемый путь в общем /tmp позволял
+    // другому локальному пользователю подменить файл между проверкой
+    // контрольной суммы и установкой (CWE-377). Файлы не переиспользуем.
+    final directory = await Directory.systemTemp.createTemp('simpletv-update-');
+    final target = File('${directory.path}${Platform.pathSeparator}$assetName');
 
     final temporary = File('${target.path}.part');
     final request = http.Request('GET', Uri.parse(url));
@@ -109,7 +107,6 @@ class UpdateService {
       await temporary.delete();
       throw const FormatException('Update checksum mismatch');
     }
-    if (await target.exists()) await target.delete();
     await temporary.rename(target.path);
     onProgress(1);
     return target;
@@ -153,6 +150,12 @@ class UpdateService {
       await Process.run('chmod', ['+x', file.path]);
       final staged = '$current.new';
       await file.copy(staged);
+      // Копия проверяется ещё раз: установка запускает её от имени пользователя.
+      final expected = await _checksum(update, assetName);
+      if (expected == null || await _sha256(File(staged)) != expected) {
+        await File(staged).delete();
+        throw const FormatException('Update checksum mismatch');
+      }
       await Process.start(
         'sh',
         [

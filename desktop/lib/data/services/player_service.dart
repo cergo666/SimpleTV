@@ -370,6 +370,7 @@ class PlayerService {
       referer: variant.referer,
       clearKey: clearKey,
       forceDash: clearKey?.isNotEmpty == true && format == 'dash',
+      url: playUrl,
     );
 
     if (attemptId != _requestedAttempt) return;
@@ -520,6 +521,7 @@ class PlayerService {
     required String? referer,
     required String? clearKey,
     required bool forceDash,
+    required String url,
   }) async {
     final platform = player.platform as dynamic;
     if (platform == null) return;
@@ -546,7 +548,10 @@ class PlayerService {
     await set('user-agent', userAgent);
     await set('referrer', referer ?? '');
     await set('stream-lavf-o', PlaybackOptions.streamOptions);
-    await set('demuxer-lavf-o', PlaybackOptions.lavfOptions(clearKey));
+    await set(
+      'demuxer-lavf-o',
+      PlaybackOptions.lavfOptions(clearKey, url: url),
+    );
 
     // Формат не навязываем обычным HLS: у VLC свой adaptive-демуксер,
     // у mpv свой. lavf dash нужен только чтобы cenc_decryption_key
