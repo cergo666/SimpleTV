@@ -80,7 +80,9 @@ object ImageLoader {
             val file = dir?.let { File(it, cacheKey(url)) }
             // Битый кэш не должен ронять LaunchedEffect — уходим в сеть.
             val bytes = file?.takeIf { it.exists() }?.let { runCatching { it.readBytes() }.getOrNull() } ?: net.withPermit {
-                runCatching { Http.getBytes(url, UserAgents.TVS_DOWNLOAD) }.getOrNull()
+                runCatching {
+                    Http.getBytes(url, UserAgents.TVS_DOWNLOAD, maxBytes = 8L * 1024 * 1024)
+                }.getOrNull()
             }?.also { b ->
                 runCatching {
                     file?.writeBytes(b)

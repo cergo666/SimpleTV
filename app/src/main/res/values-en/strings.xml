@@ -271,6 +271,8 @@
     <string name="default_playlist_name">My playlist</string>
     <string name="source_loading">%1$s: loading…</string>
     <string name="source_error">%1$s: %2$s</string>
+    <string name="source_confirm_title">Add playlist?</string>
+    <string name="source_confirm_message">Another app asks to open this source:\n%1$s</string>
 
     <!-- Watchdog, stream errors and quality -->
     <string name="watchdog_slow_stream">stream not loading for 3.5 s</string>

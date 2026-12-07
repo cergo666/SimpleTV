@@ -2,6 +2,7 @@ package io.mediacast.simpletv.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.os.SystemClock
 import android.util.Xml
 import androidx.core.database.sqlite.transaction
 import io.mediacast.simpletv.R
@@ -10,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.util.Calendar
 import java.util.Collections
 import java.util.TimeZone
@@ -174,14 +176,22 @@ class EpgRepository(private val context: Context, private val settings: Settings
                             val tmp = File(cacheDir, "${src.id}.tmp")
                             try {
                                 val body = resp.body ?: throw IllegalStateException(context.getString(R.string.epg_empty_response))
+                                if (resp.contentLength > MAX_EPG_DOWNLOAD_BYTES) throw IOException("Guide is too large")
                                 tmp.outputStream().use { out ->
                                     val buffer = ByteArray(256 * 1024)
                                     var total = 0L
+                                    val startedAt = SystemClock.elapsedRealtime()
                                     while (true) {
                                         val read = body.read(buffer)
                                         if (read < 0) break
-                                        out.write(buffer, 0, read)
                                         total += read
+                                        // Без лимита и общего дедлайна враждебный сервер
+                                        // может забить хранилище бесконечным ответом.
+                                        if (total > MAX_EPG_DOWNLOAD_BYTES) throw IOException("Guide is too large")
+                                        if (SystemClock.elapsedRealtime() - startedAt > EPG_DOWNLOAD_DEADLINE_MS) {
+                                            throw IOException("Guide download timed out")
+                                        }
+                                        out.write(buffer, 0, read)
                                         if (total % (8L shl 20) < read) {
                                             progress.report(context.getString(R.string.epg_downloaded_mb, context.epgSourceLabel(src), total shr 20))
                                         }
@@ -224,7 +234,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
     private fun validateXmltv(file: File) {
         FileInputStream(file).use { raw ->
             val parser = Xml.newPullParser()
-            parser.setInput(Http.maybeGunzip(raw), null)
+            parser.setInput(Http.bounded(Http.maybeGunzip(raw), MAX_EPG_EXPANDED_BYTES), null)
             require(parser.nextTag() == XmlPullParser.START_TAG && parser.name == "tv") {
                 "Expected an XMLTV document"
             }
@@ -299,7 +309,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
             var sourceCount = 0
             d.transaction {
                 FileInputStream(file).use { raw ->
-                    val input = Http.maybeGunzip(raw)
+                    val input = Http.bounded(Http.maybeGunzip(raw), MAX_EPG_EXPANDED_BYTES)
                     val p = Xml.newPullParser()
                     p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
                     p.setInput(input, null)
@@ -447,6 +457,11 @@ class EpgRepository(private val context: Context, private val settings: Settings
 
     companion object {
         private val utc = TimeZone.getTimeZone("UTC")
+
+        /** Враждебный сервер не должен забить хранилище и затянуть обновление. */
+        private const val MAX_EPG_DOWNLOAD_BYTES = 64L shl 20
+        private const val MAX_EPG_EXPANDED_BYTES = 512L shl 20
+        private const val EPG_DOWNLOAD_DEADLINE_MS = 5 * 60 * 1000L
 
         /** "20261026030000 +0300" → unix ms */
         fun parseTime(s: String?): Long {

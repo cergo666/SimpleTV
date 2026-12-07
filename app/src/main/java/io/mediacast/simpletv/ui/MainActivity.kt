@@ -1,6 +1,7 @@
 package io.mediacast.simpletv.ui
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.Context
@@ -57,7 +58,6 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
-        handleIntent(intent)
         val canPip = Build.VERSION.SDK_INT >= 26 && !isTelevision(this) &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         setContent {
@@ -65,6 +65,9 @@ class MainActivity : ComponentActivity() {
                 StvRoot(vm, onExit = { finish() }, inPip = inPip, onPip = if (canPip) ::enterPip else null)
             }
         }
+        // Диалог подтверждения — после создания UI и только при первом запуске:
+        // при пересоздании Activity не спрашиваем повторно.
+        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -75,6 +78,20 @@ class MainActivity : ComponentActivity() {
     /** Открытие .m3u из браузера/файлового менеджера — добавляем как свой источник. */
     private fun handleIntent(intent: Intent?) {
         val uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return
+        val scheme = uri.scheme?.lowercase()
+        // Activity экспортирована: любое приложение может прислать ACTION_VIEW.
+        // Не скачиваем чужой URL молча (иначе SimpleTV работает как SSRF-прокси)
+        // и не принимаем экзотические схемы.
+        if (scheme != "http" && scheme != "https" && scheme != "content") return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.source_confirm_title)
+            .setMessage(getString(R.string.source_confirm_message, uri.toString()))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ -> importSource(uri) }
+            .show()
+    }
+
+    private fun importSource(uri: android.net.Uri) {
         if (uri.scheme == "content") {
             runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 .onFailure { vm.show(getString(R.string.source_error, uri.toString(), it.message ?: "")) }
