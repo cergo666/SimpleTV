@@ -212,8 +212,18 @@ class PlayerService {
   Future<void> _readRenderer() async {
     try {
       await controller.platform.future;
-      _renderer = await const MethodChannel('simpletv/linux')
-          .invokeMethod<String>('videoRenderer');
+      // H/W rendering is initialized lazily on the raster thread, after the
+      // controller is created: poll until the native side has reported the
+      // chosen backend instead of reading |null| once.
+      String? renderer;
+      for (var i = 0; i < 40 && renderer == null; i++) {
+        renderer = await const MethodChannel('simpletv/linux')
+            .invokeMethod<String>('videoRenderer');
+        if (renderer == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
+      }
+      _renderer = renderer;
       if (_renderer != null) _diagnostic('Linux video renderer: $_renderer');
     } catch (_) {
       // Older runners can still play without reporting the texture backend.
@@ -454,7 +464,10 @@ class PlayerService {
       final tracks = <String>[];
       for (var i = 0; i < count && i < 8; i++) {
         final track = await Future.wait([
-          native.getProperty('track-list/$i/type', waitForInitialization: false),
+          native.getProperty(
+            'track-list/$i/type',
+            waitForInitialization: false,
+          ),
           native.getProperty(
             'track-list/$i/codec',
             waitForInitialization: false,
