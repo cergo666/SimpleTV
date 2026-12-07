@@ -230,6 +230,7 @@ class PlayerService {
     if (_shutdown != null) return _shutdown!;
     _requestedAttempt = attemptId;
     _acceptPlayerEvents = false;
+    _trackReport = null;
     _formatTimer?.cancel();
     return _pendingOpen = _pendingOpen.then((_) async {
       if (attemptId != _requestedAttempt || _stateController.isClosed) return;
@@ -431,8 +432,63 @@ class PlayerService {
         );
         _update((info) => info.copyWith(format: format));
       }
+      if (_diagnosticsEnabled) {
+        await _reportDemuxedTracks(native);
+      }
     } finally {
       _samplingFormat = false;
+    }
+  }
+
+  String? _trackReport;
+
+  Future<void> _reportDemuxedTracks(NativePlayer native) async {
+    try {
+      final values = await Future.wait([
+        native.getProperty('vid', waitForInitialization: false),
+        native.getProperty('vo-configured', waitForInitialization: false),
+        native.getProperty('track-list/count', waitForInitialization: false),
+        native.getProperty('video-format', waitForInitialization: false),
+      ]);
+      final count = int.tryParse(values[2]) ?? 0;
+      final tracks = <String>[];
+      for (var i = 0; i < count && i < 8; i++) {
+        final track = await Future.wait([
+          native.getProperty('track-list/$i/type', waitForInitialization: false),
+          native.getProperty(
+            'track-list/$i/codec',
+            waitForInitialization: false,
+          ),
+          native.getProperty(
+            'track-list/$i/selected',
+            waitForInitialization: false,
+          ),
+          native.getProperty(
+            'track-list/$i/demux-w',
+            waitForInitialization: false,
+          ),
+          native.getProperty(
+            'track-list/$i/demux-h',
+            waitForInitialization: false,
+          ),
+        ]);
+        final size = '${track[3]}x${track[4]}';
+        final dims = track[3].isEmpty || track[4].isEmpty ? '' : ' $size';
+        tracks.add(
+          '$i:${_safeCodec(track[0])}/${_safeCodec(track[1])}'
+          ' sel=${track[2]}$dims',
+        );
+      }
+      final report =
+          'demuxer: vid=${values[0]} vo=${values[1]} '
+          'vformat=${_safeCodec(values[3])} tracks=$count'
+          '${tracks.isEmpty ? '' : ' | ${tracks.join(' | ')}'}';
+      if (report != _trackReport) {
+        _trackReport = report;
+        _diagnostic(report);
+      }
+    } catch (_) {
+      // Property reads can race player shutdown; not a playback error.
     }
   }
 

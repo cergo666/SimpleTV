@@ -7,8 +7,10 @@ class PlaybackOptions {
       'udp,rtp,tcp,tls,data,file,http,https,crypto,httpproxy';
 
   /// Эквивалент `--http-reconnect` из vlcrc рабочего simpleTV.
+  /// reconnect_streamed ломает live-HLS на новых FFmpeg: EOF сегмента
+  /// воспринимается как обрыв стрима и уходит в бесконечный reconnect-цикл.
   static const streamOptions =
-      'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
+      'reconnect=1,reconnect_on_network_error=1,'
       'reconnect_delay_max=5,timeout=20000000';
 
   static String lavfOptions(String? clearKey) {
