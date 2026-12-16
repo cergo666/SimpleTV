@@ -15,6 +15,7 @@ import io.mediacast.simpletv.data.UserAgents
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Небольшой загрузчик логотипов: память + диск, уменьшение до ~160px. */
 object ImageLoader {
@@ -25,6 +26,8 @@ object ImageLoader {
     }
     private val failed = HashMap<String, Long>()
     private val net = Semaphore(6)
+    private val pruneLock = Any()
+    private val diskWrites = AtomicInteger(0)
     private var catalog: Map<String, String> = emptyMap()
     var cacheDir: File? = null
 
@@ -85,8 +88,15 @@ object ImageLoader {
                 }.getOrNull()
             }?.also { b ->
                 runCatching {
-                    file?.writeBytes(b)
-                    if (dir != null) pruneDisk(dir)
+                    val writeSeq = diskWrites.incrementAndGet()
+                    if (file != null) {
+                        val tmp = File(file.parentFile, "${file.name}.$writeSeq.tmp")
+                        tmp.writeBytes(b)
+                        if (!tmp.renameTo(file)) tmp.delete()
+                    }
+                    if (dir != null && writeSeq % 50 == 0) {
+                        synchronized(pruneLock) { pruneDisk(dir) }
+                    }
                 }
             }
             val bmp = bytes?.let { decode(it) }

@@ -104,6 +104,9 @@ class PlayerService {
 
   final List<StreamSubscription> _subscriptions = [];
   bool _forcedFormat = false;
+  bool _basePropertiesApplied = false;
+  int? _appliedCacheSeconds;
+  bool _liveMetricsEnabled = false;
   bool _acceptPlayerEvents = false;
   int _requestedAttempt = 0;
   Future<void> _pendingOpen = Future.value();
@@ -217,6 +220,7 @@ class PlayerService {
       // chosen backend instead of reading |null| once.
       String? renderer;
       for (var i = 0; i < 40 && renderer == null; i++) {
+        if (_shutdown != null || _stateController.isClosed) return;
         renderer = await const MethodChannel('simpletv/linux')
             .invokeMethod<String>('videoRenderer');
         if (renderer == null) {
@@ -388,10 +392,28 @@ class PlayerService {
     }
   }
 
+  void setLiveMetricsEnabled(bool enabled) {
+    if (_liveMetricsEnabled == enabled) return;
+    _liveMetricsEnabled = enabled;
+    if (enabled && _acceptPlayerEvents && _isInitialized) {
+      final native = player.platform;
+      if (native is NativePlayer) {
+        unawaited(_sampleFormat(native, _requestedAttempt));
+      }
+    }
+  }
+
   Future<void> _sampleFormat(NativePlayer native, int attemptId) async {
     if (!_acceptPlayerEvents ||
         attemptId != _requestedAttempt ||
         _samplingFormat) {
+      return;
+    }
+    // Пока статистика и инфобар скрыты, не опрашиваем mpv каждые 2 секунды
+    // после того как базовые кодеки потока уже определены.
+    if (!_liveMetricsEnabled &&
+        !_diagnosticsEnabled &&
+        _info.format?.videoCodec != null) {
       return;
     }
     _samplingFormat = true;
@@ -537,21 +559,30 @@ class PlayerService {
     // media_kit при старте сам пишет demuxer-lavf-o с protocol_whitelist.
     // Пустая строка или один decryption_key затирают этот список, и FFmpeg
     // отказывается открывать сегменты HLS/DASH — канал «не грузится».
-    await set('ytdl', 'no');
-    await set('cache-on-disk', 'no');
-    // Как --http-reconnect и --adaptive-logic=highest в vlcrc прародителя.
-    await set('cache-pause-initial', 'no');
-    await set('cache-secs', '$cacheSeconds');
-    await set('network-timeout', '20');
-    await set('demuxer-readahead-secs', '$cacheSeconds');
-    await set('hls-bitrate', 'max');
-    await set('user-agent', userAgent);
-    await set('referrer', referer ?? '');
-    await set('stream-lavf-o', PlaybackOptions.streamOptions);
-    await set(
-      'demuxer-lavf-o',
-      PlaybackOptions.lavfOptions(clearKey, url: url),
-    );
+    if (!_basePropertiesApplied) {
+      await Future.wait([
+        set('ytdl', 'no'),
+        set('cache-on-disk', 'no'),
+        // Как --http-reconnect и --adaptive-logic=highest в vlcrc прародителя.
+        set('cache-pause-initial', 'no'),
+        set('network-timeout', '20'),
+        set('hls-bitrate', 'max'),
+        set('stream-lavf-o', PlaybackOptions.streamOptions),
+      ]);
+      _basePropertiesApplied = true;
+    }
+    if (_appliedCacheSeconds != cacheSeconds) {
+      await Future.wait([
+        set('cache-secs', '$cacheSeconds'),
+        set('demuxer-readahead-secs', '$cacheSeconds'),
+      ]);
+      _appliedCacheSeconds = cacheSeconds;
+    }
+    await Future.wait([
+      set('user-agent', userAgent),
+      set('referrer', referer ?? ''),
+      set('demuxer-lavf-o', PlaybackOptions.lavfOptions(clearKey, url: url)),
+    ]);
 
     // Формат не навязываем обычным HLS: у VLC свой adaptive-демуксер,
     // у mpv свой. lavf dash нужен только чтобы cenc_decryption_key

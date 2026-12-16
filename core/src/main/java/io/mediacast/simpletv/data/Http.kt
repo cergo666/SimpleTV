@@ -57,7 +57,8 @@ object Http {
                 } catch (e: Exception) {
                     throw IOException("Bad URL: $current", e)
                 }
-            if (base.scheme != "http" && base.scheme != "https") {
+            val scheme = base.scheme?.lowercase()
+            if (scheme != "http" && scheme != "https") {
                 throw IOException("Unsupported protocol: ${base.scheme}")
             }
             val conn =

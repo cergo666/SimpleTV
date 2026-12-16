@@ -78,6 +78,17 @@ class EpgRepositoryTest {
         }
     }
 
+    @Test
+    fun parseTimeHandlesOffsetsLeapYearsAndMalformedInput() {
+        assertEquals(0L, EpgRepository.parseTime("19700101000000"))
+        assertEquals(1792972800000L, EpgRepository.parseTime("20261026030000 +0300"))
+        assertEquals(1792972800000L, EpgRepository.parseTime("20261026030000 +03:00"))
+        assertEquals(1709164800000L, EpgRepository.parseTime("20240229000000 +0000"))
+        assertEquals(1709182800000L, EpgRepository.parseTime("20240229000000 -0500"))
+        assertEquals(0L, EpgRepository.parseTime("not-a-date"))
+        assertEquals(0L, EpgRepository.parseTime(null))
+    }
+
     private val channel = Channel(
         key = "one", name = "One", group = "", tvgId = "one",
         logo = null, tvgName = null, variants = emptyList(),

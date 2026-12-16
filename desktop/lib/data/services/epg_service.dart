@@ -24,18 +24,46 @@ class EpgService {
 
   final Directory? cacheDirectory;
   _EpgIndex? _index;
+  int _revision = 0;
+  int get revision => _revision;
   Future<void>? _refresh;
 
   Programme? getCurrentProgramme(Channel? channel) {
+    final schedule = getSchedule(channel);
+    if (schedule.isEmpty) return null;
     final now = DateTime.now();
-    return getSchedule(channel)
-        .where((p) => !now.isBefore(p.start) && now.isBefore(p.stop))
-        .firstOrNull;
+    var lo = 0;
+    var hi = schedule.length - 1;
+    var candidate = -1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >>> 1;
+      if (!now.isBefore(schedule[mid].start)) {
+        candidate = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (candidate < 0) return null;
+    final programme = schedule[candidate];
+    return now.isBefore(programme.stop) ? programme : null;
   }
 
   Programme? getNextProgramme(Channel? channel) {
+    final schedule = getSchedule(channel);
+    if (schedule.isEmpty) return null;
     final now = DateTime.now();
-    return getSchedule(channel).where((p) => p.start.isAfter(now)).firstOrNull;
+    var lo = 0;
+    var hi = schedule.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >>> 1;
+      if (schedule[mid].start.isAfter(now)) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return lo < schedule.length ? schedule[lo] : null;
   }
 
   List<Programme> getSchedule(Channel? channel) {
@@ -65,7 +93,10 @@ class EpgService {
     final indexes = await _readSources(dir, sources);
     if (_index == null && indexes.isNotEmpty) {
       final merged = await _mergeOffThread(indexes, channels);
-      _index ??= merged;
+      if (_index == null) {
+        _index = merged;
+        _revision++;
+      }
     }
   }
 
@@ -217,11 +248,13 @@ class EpgService {
     }
     if (indexes.isNotEmpty) {
       _index = await _mergeOffThread(indexes, channels);
+      _revision++;
       if (refreshed) onProgress?.call(L10n.t.guideUpdated);
     } else if (sources.any((source) => source.enabled)) {
       onProgress?.call(L10n.t.guideUpdateFailed);
     } else {
       _index = null;
+      _revision++;
     }
   }
 }
@@ -250,12 +283,13 @@ Future<_EpgIndex> _readXmltv(String url, List<Channel> channels) async {
   final programmes = <String, List<Programme>>{};
   final matchingIds = <String>{...wantedIds.nonNulls};
   final isGzip = bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
-  // Сжатый XMLTV может быть gzip-бомбой: ограничиваем и распакованный объём.
+  final rawChunks = Stream<List<int>>.fromIterable(_chunks(bytes));
+  // Сжатый XMLTV может быть gzip-бомбой: ограничиваем распакованный объём
+  // потоково, не буферизуя сотни мегабайт XML целиком в памяти.
   final decoded = isGzip
-      ? _gunzipBounded(bytes, _maxExpandedXmltvBytes)
-      : bytes;
-  final chunks = Stream<List<int>>.fromIterable(_chunks(decoded));
-  final records = chunks
+      ? _boundedBytes(rawChunks.transform(gzip.decoder), _maxExpandedXmltvBytes)
+      : rawChunks;
+  final records = decoded
       .transform(const Utf8Decoder(allowMalformed: true))
       .toXmlEvents(validateNesting: true)
       .selectSubtreeEvents(
@@ -322,50 +356,35 @@ Future<Uint8List> _download(http.Client client, String url) async {
   if (response.statusCode != 200) {
     throw HttpException('XMLTV HTTP ${response.statusCode}');
   }
+  if ((response.contentLength ?? 0) > _maxDownloadXmltvBytes) {
+    throw const FormatException('XMLTV download is too large');
+  }
   final bytes = BytesBuilder(copy: false);
   await for (final chunk in response.stream.timeout(
     const Duration(seconds: 20),
   )) {
     bytes.add(chunk);
-    if (bytes.length > 64 * 1024 * 1024) {
+    if (bytes.length > _maxDownloadXmltvBytes) {
       throw const FormatException('XMLTV download is too large');
     }
   }
   return bytes.takeBytes();
 }
 
+const _maxDownloadXmltvBytes = 64 * 1024 * 1024;
+
 /// Ограничение распакованного XMLTV: сжатый документ может быть gzip-бомбой.
 const _maxExpandedXmltvBytes = 256 * 1024 * 1024;
 
-Uint8List _gunzipBounded(Uint8List bytes, int maxBytes) {
-  final output = BytesBuilder(copy: false);
+Stream<List<int>> _boundedBytes(Stream<List<int>> source, int maxBytes) async* {
   var total = 0;
-  final sink = gzip.decoder.startChunkedConversion(
-    _CollectingSink((chunk) {
-      total += chunk.length;
-      if (total > maxBytes) {
-        throw const FormatException('XMLTV expands too much');
-      }
-      output.add(chunk);
-    }),
-  );
-  for (final chunk in _chunks(bytes)) {
-    sink.add(chunk);
+  await for (final chunk in source) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      throw const FormatException('XMLTV expands too much');
+    }
+    yield chunk;
   }
-  sink.close();
-  return output.takeBytes();
-}
-
-class _CollectingSink implements Sink<List<int>> {
-  _CollectingSink(this._add);
-
-  final void Function(List<int>) _add;
-
-  @override
-  void add(List<int> data) => _add(data);
-
-  @override
-  void close() {}
 }
 
 Iterable<Uint8List> _chunks(Uint8List bytes) sync* {

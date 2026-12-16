@@ -69,6 +69,12 @@ class UpdateService {
     AppUpdate update,
     String assetName,
     void Function(double progress) onProgress,
+  ) async => (await _downloadVerified(update, assetName, onProgress)).file;
+
+  Future<({File file, String checksum})> _downloadVerified(
+    AppUpdate update,
+    String assetName,
+    void Function(double progress) onProgress,
   ) async {
     final url = update.assets[assetName];
     if (url == null) throw StateError('Release asset not found: $assetName');
@@ -81,35 +87,44 @@ class UpdateService {
     // контрольной суммы и установкой (CWE-377). Файлы не переиспользуем.
     final directory = await Directory.systemTemp.createTemp('simpletv-update-');
     final target = File('${directory.path}${Platform.pathSeparator}$assetName');
-
     final temporary = File('${target.path}.part');
-    final request = http.Request('GET', Uri.parse(url));
-    request.headers['User-Agent'] = 'SimpleTV/${update.version}';
-    final response = await _client.send(request);
-    if (response.statusCode != 200) {
-      throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
-    }
-    final total = response.contentLength ?? -1;
-    var written = 0;
-    final sink = temporary.openWrite();
     try {
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        written += chunk.length;
-        if (total > 0) {
-          onProgress((written / total).clamp(0, 1).toDouble());
-        }
+      final request = http.Request('GET', Uri.parse(url));
+      request.headers['User-Agent'] = 'SimpleTV/${update.version}';
+      final response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
       }
-    } finally {
-      await sink.close();
+      final total = response.contentLength ?? -1;
+      var written = 0;
+      final sink = temporary.openWrite();
+      try {
+        await for (final chunk in response.stream.timeout(
+          const Duration(seconds: 30),
+        )) {
+          sink.add(chunk);
+          written += chunk.length;
+          if (total > 0) {
+            onProgress((written / total).clamp(0, 1).toDouble());
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+      if (await _sha256(temporary) != expected) {
+        throw const FormatException('Update checksum mismatch');
+      }
+      await temporary.rename(target.path);
+      onProgress(1);
+      return (file: target, checksum: expected);
+    } catch (_) {
+      try {
+        await directory.delete(recursive: true);
+      } catch (_) {}
+      rethrow;
     }
-    if (await _sha256(temporary) != expected) {
-      await temporary.delete();
-      throw const FormatException('Update checksum mismatch');
-    }
-    await temporary.rename(target.path);
-    onProgress(1);
-    return target;
   }
 
   /// Запускает установщик и завершает текущий процесс.
@@ -146,15 +161,20 @@ class UpdateService {
       final current = Platform.environment['APPIMAGE'];
       if (current == null || current.isEmpty) return false;
       final assetName = 'SimpleTV-${update.version}-x86_64.AppImage';
-      final file = await download(update, assetName, progress);
-      await Process.run('chmod', ['+x', file.path]);
+      final downloaded = await _downloadVerified(update, assetName, progress);
       final staged = '$current.new';
-      await file.copy(staged);
-      // Копия проверяется ещё раз: установка запускает её от имени пользователя.
-      final expected = await _checksum(update, assetName);
-      if (expected == null || await _sha256(File(staged)) != expected) {
-        await File(staged).delete();
-        throw const FormatException('Update checksum mismatch');
+      try {
+        await Process.run('chmod', ['+x', downloaded.file.path]);
+        await downloaded.file.copy(staged);
+        // Копия проверяется ещё раз: установка запускает её от имени пользователя.
+        if (await _sha256(File(staged)) != downloaded.checksum) {
+          await File(staged).delete();
+          throw const FormatException('Update checksum mismatch');
+        }
+      } finally {
+        try {
+          await downloaded.file.parent.delete(recursive: true);
+        } catch (_) {}
       }
       await Process.start(
         'sh',

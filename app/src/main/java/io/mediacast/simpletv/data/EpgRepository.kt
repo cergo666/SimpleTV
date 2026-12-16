@@ -12,9 +12,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
-import java.util.Calendar
 import java.util.Collections
-import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -456,34 +454,61 @@ class EpgRepository(private val context: Context, private val settings: Settings
     }
 
     companion object {
-        private val utc = TimeZone.getTimeZone("UTC")
-
         /** Враждебный сервер не должен забить хранилище и затянуть обновление. */
         private const val MAX_EPG_DOWNLOAD_BYTES = 64L shl 20
         private const val MAX_EPG_EXPANDED_BYTES = 512L shl 20
         private const val EPG_DOWNLOAD_DEADLINE_MS = 5 * 60 * 1000L
 
-        /** "20261026030000 +0300" → unix ms */
+        /** "20261026030000 +0300" → unix ms (без аллокаций Calendar/substring). */
         fun parseTime(s: String?): Long {
             if (s == null || s.length < 14) return 0
-            return try {
-                val cal = Calendar.getInstance(utc)
-                cal.clear()
-                cal.set(
-                    s.substring(0, 4).toInt(), s.substring(4, 6).toInt() - 1, s.substring(6, 8).toInt(),
-                    s.substring(8, 10).toInt(), s.substring(10, 12).toInt(), s.substring(12, 14).toInt()
-                )
-                var ms = cal.timeInMillis
-                // "+0300" и "+03:00" — оба встречаются в XMLTV.
-                val tz = s.substring(14).trim().replace(":", "")
-                if (tz.length >= 5 && (tz[0] == '+' || tz[0] == '-')) {
-                    val off = (tz.substring(1, 3).toInt() * 60 + tz.substring(3, 5).toInt()) * 60_000L
-                    ms -= if (tz[0] == '+') off else -off
-                }
-                ms
-            } catch (e: Exception) {
-                0
+            val year = digits(s, 0, 4)
+            val month = digits(s, 4, 2)
+            val day = digits(s, 6, 2)
+            val hour = digits(s, 8, 2)
+            val minute = digits(s, 10, 2)
+            val second = digits(s, 12, 2)
+            if (year < 0 || month !in 1..12 || day !in 1..31 ||
+                hour !in 0..24 || minute !in 0..59 || second !in 0..59
+            ) {
+                return 0
             }
+            var ms = (daysFromCivil(year, month, day) * 86_400L +
+                hour * 3_600L + minute * 60L + second) * 1_000L
+            // "+0300" и "+03:00" — оба встречаются в XMLTV.
+            var i = 14
+            while (i < s.length && s[i] <= ' ') i++
+            if (i < s.length && (s[i] == '+' || s[i] == '-')) {
+                val sign = if (s[i] == '+') 1L else -1L
+                val tzH = digits(s, i + 1, 2)
+                val minStart = if (i + 3 < s.length && s[i + 3] == ':') i + 4 else i + 3
+                val tzM = digits(s, minStart, 2)
+                if (tzH in 0..23 && tzM in 0..59) {
+                    ms -= sign * (tzH * 60L + tzM) * 60_000L
+                }
+            }
+            return ms
+        }
+
+        private fun digits(s: String, start: Int, len: Int): Int {
+            if (start + len > s.length) return -1
+            var n = 0
+            for (i in start until start + len) {
+                val d = s[i] - '0'
+                if (d !in 0..9) return -1
+                n = n * 10 + d
+            }
+            return n
+        }
+
+        /** Количество дней от 1970-01-01 (алгоритм Говарда Хиннанта). */
+        private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
+            val y = year.toLong() - if (month <= 2) 1L else 0L
+            val era = (if (y >= 0) y else y - 399L) / 400L
+            val yoe = y - era * 400L
+            val doy = (153L * (month + if (month > 2) -3 else 9) + 2L) / 5L + day - 1L
+            val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+            return era * 146_097L + doe - 719_468L
         }
     }
 }

@@ -111,4 +111,52 @@ void main() {
       'Дополнение',
     ]);
   });
+
+  test('getCurrentProgramme and getNextProgramme use binary search accurately', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final now = DateTime.now().toUtc();
+    String fmt(DateTime dt) =>
+        '${dt.year.toString().padLeft(4, '0')}'
+        '${dt.month.toString().padLeft(2, '0')}'
+        '${dt.day.toString().padLeft(2, '0')}'
+        '${dt.hour.toString().padLeft(2, '0')}'
+        '${dt.minute.toString().padLeft(2, '0')}'
+        '${dt.second.toString().padLeft(2, '0')} +0000';
+    server.listen((request) async {
+      request.response.write(
+        '<tv><channel id="ch1"><display-name>Канал 1</display-name></channel>'
+        '<programme start="${fmt(now.subtract(const Duration(hours: 2)))}" '
+        'stop="${fmt(now.subtract(const Duration(hours: 1)))}" channel="ch1">'
+        '<title>Прошлая</title></programme>'
+        '<programme start="${fmt(now.subtract(const Duration(minutes: 15)))}" '
+        'stop="${fmt(now.add(const Duration(minutes: 15)))}" channel="ch1">'
+        '<title>Текущая</title></programme>'
+        '<programme start="${fmt(now.add(const Duration(minutes: 30)))}" '
+        'stop="${fmt(now.add(const Duration(hours: 1)))}" channel="ch1">'
+        '<title>Следующая</title></programme></tv>',
+      );
+      await request.response.close();
+    });
+    const channel = Channel(
+      key: 'канал 1',
+      name: 'Канал 1',
+      group: '',
+      epgId: 'ch1',
+      variants: [],
+    );
+    final service = EpgService();
+    await service.updateEpg(
+      [
+        EpgSourceConfig(
+          id: 'now',
+          name: 'Now',
+          url: 'http://127.0.0.1:${server.port}/guide',
+        ),
+      ],
+      [channel],
+    );
+    expect(service.getCurrentProgramme(channel)?.title, 'Текущая');
+    expect(service.getNextProgramme(channel)?.title, 'Следующая');
+  });
 }

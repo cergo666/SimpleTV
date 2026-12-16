@@ -143,6 +143,7 @@ class PlayerViewModel extends ChangeNotifier {
   Timer? _stallTimer;
   int _attemptId = 0;
   bool _hasPlaybackProgress = false;
+  Duration _lastWatchdogPosition = Duration.zero;
   final Set<int> _failedVariantsForCurrent = {};
 
   /// Монотонный счётчик id кастомных источников: `sources.length` внутри
@@ -254,48 +255,85 @@ class PlayerViewModel extends ChangeNotifier {
     return set.toList();
   }
 
+  static final _ottSuffix = RegExp(r' \(OTT\)$');
+
+  List<Channel>? _cachedBaseFiltered;
+  List<Channel>? _cachedChannelsRef;
+  String? _cachedSource;
+  String? _cachedGroup;
+  String? _cachedSearch;
+  Set<String>? _cachedFavoritesRef;
+  List<String>? _cachedRecentRef;
+  int _cachedEpgRevision = -1;
+
   List<Channel> get filteredChannels {
-    var list = _channels;
+    final epgRevision = epgService.revision;
+    final cacheValid =
+        _cachedBaseFiltered != null &&
+        identical(_cachedChannelsRef, _channels) &&
+        _cachedSource == _selectedSource &&
+        _cachedGroup == _selectedGroup &&
+        _cachedSearch == _searchQuery &&
+        identical(_cachedFavoritesRef, _favorites) &&
+        identical(_cachedRecentRef, _recent) &&
+        _cachedEpgRevision == epgRevision;
 
-    if (_selectedSource != FilterKeys.allSources) {
-      // Точное совпадение вместо startsWith: префиксы («Wink» vs «Wink TV»)
-      // и суффикс « (OTT)» давали чужие каналы.
-      final ottSuffix = RegExp(r' \(OTT\)$');
-      list = list
-          .where(
-            (c) => c.variants.any(
-              (v) =>
-                  v.sourceName.replaceFirst(ottSuffix, '') == _selectedSource,
-            ),
-          )
-          .toList();
+    List<Channel> list;
+    if (cacheValid) {
+      list = _cachedBaseFiltered!;
+    } else {
+      list = _channels;
+
+      if (_selectedSource != FilterKeys.allSources) {
+        // Точное совпадение вместо startsWith: префиксы («Wink» vs «Wink TV»)
+        // и суффикс « (OTT)» давали чужие каналы.
+        list = list
+            .where(
+              (c) => c.variants.any(
+                (v) =>
+                    v.sourceName.replaceFirst(_ottSuffix, '') ==
+                    _selectedSource,
+              ),
+            )
+            .toList();
+      }
+
+      if (_selectedGroup == FilterKeys.favourites) {
+        list = list.where((c) => _favorites.contains(c.key)).toList();
+      } else if (_selectedGroup == FilterKeys.recent) {
+        final visible = list.map((channel) => channel.key).toSet();
+        list = recentChannels
+            .where((channel) => visible.contains(channel.key))
+            .toList();
+      } else if (_selectedGroup != FilterKeys.all) {
+        list = list.where((c) => c.group == _selectedGroup).toList();
+      }
+
+      if (_searchQuery.isNotEmpty) {
+        final q = _searchQuery.toLowerCase();
+        list = list
+            .where(
+              (c) =>
+                  c.name.toLowerCase().contains(q) ||
+                  epgService
+                      .getSchedule(c)
+                      .any((p) => p.title.toLowerCase().contains(q)),
+            )
+            .toList();
+      }
+
+      _cachedBaseFiltered = list;
+      _cachedChannelsRef = _channels;
+      _cachedSource = _selectedSource;
+      _cachedGroup = _selectedGroup;
+      _cachedSearch = _searchQuery;
+      _cachedFavoritesRef = _favorites;
+      _cachedRecentRef = _recent;
+      _cachedEpgRevision = epgRevision;
     }
 
-    if (_selectedGroup == FilterKeys.favourites) {
-      list = list.where((c) => _favorites.contains(c.key)).toList();
-    } else if (_selectedGroup == FilterKeys.recent) {
-      final visible = list.map((channel) => channel.key).toSet();
-      list = recentChannels
-          .where((channel) => visible.contains(channel.key))
-          .toList();
-    } else if (_selectedGroup != FilterKeys.all) {
-      list = list.where((c) => c.group == _selectedGroup).toList();
-    }
-
-    if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
-      list = list
-          .where(
-            (c) =>
-                c.name.toLowerCase().contains(q) ||
-                epgService
-                    .getSchedule(c)
-                    .any((p) => p.title.toLowerCase().contains(q)),
-          )
-          .toList();
-    }
     if (_nowOnly) {
-      list = list
+      return list
           .where((channel) => epgService.getCurrentProgramme(channel) != null)
           .toList();
     }
@@ -520,6 +558,7 @@ class PlayerViewModel extends ChangeNotifier {
     Programme? archive,
   ) {
     _hasPlaybackProgress = false;
+    _lastWatchdogPosition = Duration.zero;
     _armWatchdog(attemptId);
     playerService.cacheSeconds = settings.streamCacheSeconds;
     playerService.play(
@@ -554,15 +593,34 @@ class PlayerViewModel extends ChangeNotifier {
           streamChecker.recordPlayback(variant.url, success: true);
           settings.setPreferredVariant(channel.key, variant.url);
         }
+        _lastWatchdogPosition = info.position;
+        _armWatchdog(info.attemptId);
+      } else if ((info.position - _lastWatchdogPosition).abs() >=
+          const Duration(seconds: 1)) {
+        _lastWatchdogPosition = info.position;
+        _armWatchdog(info.attemptId);
       }
-      _armWatchdog(info.attemptId);
     } else if (_hasPlaybackProgress &&
         (info.isPlaying != previous.isPlaying ||
             info.isBuffering != previous.isBuffering)) {
       _armWatchdog(info.attemptId);
     }
-    notifyListeners();
+    if (_uiPlaybackChanged(previous, info)) {
+      notifyListeners();
+    }
   }
+
+  static bool _uiPlaybackChanged(PlaybackInfo a, PlaybackInfo b) =>
+      a.attemptId != b.attemptId ||
+      a.channel != b.channel ||
+      a.variantIndex != b.variantIndex ||
+      a.isPlaying != b.isPlaying ||
+      a.isBuffering != b.isBuffering ||
+      a.error != b.error ||
+      a.archive != b.archive ||
+      a.width != b.width ||
+      a.height != b.height ||
+      a.format != b.format;
 
   void _armWatchdog(int attemptId) {
     _stallTimer?.cancel();
@@ -847,17 +905,25 @@ class PlayerViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _syncLiveMetrics() {
+    playerService.setLiveMetricsEnabled(
+      _overlay == OverlayType.stats || _isInfoBarVisible,
+    );
+  }
+
   void setOverlay(OverlayType type) {
     if (compactMode && type != OverlayType.none) return;
     _overlay = type;
     if (type != OverlayType.none) {
       showInfoBar(temporary: false);
     }
+    _syncLiveMetrics();
     notifyListeners();
   }
 
   void closeOverlay() {
     _overlay = OverlayType.none;
+    _syncLiveMetrics();
     notifyListeners();
   }
 
@@ -879,12 +945,14 @@ class PlayerViewModel extends ChangeNotifier {
 
   void showInfoBar({bool temporary = true}) {
     _isInfoBarVisible = true;
+    _syncLiveMetrics();
     _infoBarTimer?.cancel();
     if (temporary) {
       _infoBarTimer = Timer(const Duration(seconds: 5), () {
         if (_disposed) return;
         if (_overlay == OverlayType.none) {
           _isInfoBarVisible = false;
+          _syncLiveMetrics();
           notifyListeners();
         }
       });
@@ -895,6 +963,7 @@ class PlayerViewModel extends ChangeNotifier {
   void hideInfoBar() {
     _infoBarTimer?.cancel();
     _isInfoBarVisible = false;
+    _syncLiveMetrics();
     notifyListeners();
   }
 

@@ -18,11 +18,20 @@ class PlaybackOptions {
       'reconnect=1,reconnect_on_network_error=1,'
       'reconnect_delay_max=5,timeout=20000000';
 
+  static final _windowsPath = RegExp(r'^[a-zA-Z]:[\\/]');
+  static final _hexKey = RegExp(r'^[0-9a-fA-F]{32}$');
+
   static bool isLocalSource(String? url) {
     if (url == null || url.isEmpty) return false;
+    if (_windowsPath.hasMatch(url) ||
+        url.startsWith(r'\\') ||
+        url.startsWith('/')) {
+      return true;
+    }
     final uri = Uri.tryParse(url);
-    if (uri == null) return true;
-    return uri.scheme.isEmpty || uri.scheme == 'file';
+    // Битый URL трактуем как сетевой (fail-closed): file: не открываем.
+    if (uri == null) return false;
+    return uri.scheme.isEmpty || uri.scheme.toLowerCase() == 'file';
   }
 
   static String lavfOptions(String? clearKey, {String? url}) {
@@ -33,7 +42,7 @@ class PlaybackOptions {
         'seg_max_retry=5,strict=experimental$extensions,'
         'protocol_whitelist=[$protocols]';
     final key = clearKey?.trim() ?? '';
-    if (key.isEmpty) return base;
+    if (!_hexKey.hasMatch(key)) return base;
     // decryption_key — старые сборки FFmpeg, cenc_decryption_key — DASH CENC в FFmpeg 6+.
     return '$base,decryption_key=$key,cenc_decryption_key=$key';
   }

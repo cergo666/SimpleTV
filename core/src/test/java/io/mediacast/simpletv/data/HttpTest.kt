@@ -113,4 +113,13 @@ class HttpTest {
         val stream = Http.bounded(ByteArrayInputStream(ByteArray(1024)), 16)
         assertFailsWith<IOException> { stream.readBytes() }
     }
+
+    @Test
+    fun acceptsUppercaseHttpScheme() {
+        val server = server { exchange -> reply(exchange, "ok") }
+        val body =
+            Http.open("HTTP://127.0.0.1:${server.address.port}/upper", "test")
+                .use { it.body?.readBytes()?.decodeToString() }
+        assertEquals("ok", body)
+    }
 }
