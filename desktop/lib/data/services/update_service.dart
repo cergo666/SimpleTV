@@ -140,19 +140,25 @@ class UpdateService {
       final assetName =
           'SimpleTV-${update.version}-${portable ? 'Portable.exe' : 'Setup.exe'}';
       final file = await download(update, assetName, progress);
-      if (portable) {
-        await Process.start(
-          file.path,
-          const [],
-          mode: ProcessStartMode.detached,
-        );
-      } else {
-        await Process.start(file.path, const [
-          '/SILENT',
-          '/SUPPRESSMSGBOXES',
-          '/NORESTART',
-          '/CLOSEAPPLICATIONS',
-        ], mode: ProcessStartMode.detached);
+      try {
+        if (portable) {
+          await Process.start(
+            file.path,
+            const [],
+            mode: ProcessStartMode.detached,
+          );
+        } else {
+          await Process.start(file.path, const [
+            '/SILENT',
+            '/SUPPRESSMSGBOXES',
+            '/NORESTART',
+            '/CLOSEAPPLICATIONS',
+          ], mode: ProcessStartMode.detached);
+        }
+      } catch (_) {
+        // Do not exit when the installer failed to start: the caller
+        // reports the failure and the current version keeps running.
+        return false;
       }
       exit(0);
     }
@@ -176,17 +182,21 @@ class UpdateService {
           await downloaded.file.parent.delete(recursive: true);
         } catch (_) {}
       }
-      await Process.start(
-        'sh',
-        [
-          '-c',
-          'while kill -0 "\$PID" 2>/dev/null; do sleep 0.2; done; '
-              'mv -f "\$NEW" "\$CURRENT"; chmod +x "\$CURRENT"; '
-              'nohup "\$CURRENT" >/dev/null 2>&1 &',
-        ],
-        environment: {'PID': '$pid', 'NEW': staged, 'CURRENT': current},
-        mode: ProcessStartMode.detached,
-      );
+      try {
+        await Process.start(
+          'sh',
+          [
+            '-c',
+            'while kill -0 "\$PID" 2>/dev/null; do sleep 0.2; done; '
+                'mv -f "\$NEW" "\$CURRENT"; chmod +x "\$CURRENT"; '
+                'nohup "\$CURRENT" >/dev/null 2>&1 &',
+          ],
+          environment: {'PID': '$pid', 'NEW': staged, 'CURRENT': current},
+          mode: ProcessStartMode.detached,
+        );
+      } catch (_) {
+        return false;
+      }
       exit(0);
     }
     return false;

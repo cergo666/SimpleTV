@@ -10,45 +10,61 @@ class SettingsRepository {
 
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
-    // Auto-migrate saved sources to ensure fresh working URLs and proper defaults
-    final current = sources;
-    _prefs?.setString(
+    // Auto-migrate saved sources to ensure fresh working URLs and proper
+    // defaults. Never overwrite a corrupt stored value: the getter falls
+    // back to defaults for reads, but clobbering the raw value would
+    // permanently discard custom playlists that a later fix could recover.
+    final str = _prefs?.getString('sources');
+    if (str == null) {
+      await _prefs?.setString(
+        'sources',
+        jsonEncode(Defaults.sources.map((e) => e.toJson()).toList()),
+      );
+      return;
+    }
+    if (_tryParseSources(str) == null) return;
+    await _prefs?.setString(
       'sources',
-      jsonEncode(current.map((e) => e.toJson()).toList()),
+      jsonEncode(sources.map((e) => e.toJson()).toList()),
     );
+  }
+
+  static List<SourceConfig>? _tryParseSources(String str) {
+    try {
+      return (jsonDecode(str) as List<dynamic>)
+          .map((e) => SourceConfig.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return null;
+    }
   }
 
   List<SourceConfig> get sources {
     final str = _prefs?.getString('sources');
     if (str == null) return Defaults.sources;
-    try {
-      final saved = (jsonDecode(str) as List<dynamic>)
-          .map((e) => SourceConfig.fromJson(e as Map<String, dynamic>))
-          .toList();
-      final byId = {for (final s in saved) s.id: s};
-      final builtInIds = Defaults.sources.map((d) => d.id).toSet();
-      final merged = <SourceConfig>[
-        for (final d in Defaults.sources)
-          byId[d.id] == null
-              ? d
-              : SourceConfig(
-                  id: d.id,
-                  name: d.name,
-                  urls: d.urls,
-                  kind: d.kind,
-                  enabled: byId[d.id]!.enabled,
-                  builtIn: true,
-                  playlistUserAgent: d.playlistUserAgent,
-                  streamUserAgent:
-                      byId[d.id]!.streamUserAgent ?? d.streamUserAgent,
-                  sort: d.sort,
-                ),
-        ...saved.where((s) => !s.builtIn && !builtInIds.contains(s.id)),
-      ]..sort((a, b) => a.sort.compareTo(b.sort));
-      return merged;
-    } catch (_) {
-      return Defaults.sources;
-    }
+    final saved = _tryParseSources(str);
+    if (saved == null) return Defaults.sources;
+    final byId = {for (final s in saved) s.id: s};
+    final builtInIds = Defaults.sources.map((d) => d.id).toSet();
+    final merged = <SourceConfig>[
+      for (final d in Defaults.sources)
+        byId[d.id] == null
+            ? d
+            : SourceConfig(
+                id: d.id,
+                name: d.name,
+                urls: d.urls,
+                kind: d.kind,
+                enabled: byId[d.id]!.enabled,
+                builtIn: true,
+                playlistUserAgent: d.playlistUserAgent,
+                streamUserAgent:
+                    byId[d.id]!.streamUserAgent ?? d.streamUserAgent,
+                sort: d.sort,
+              ),
+      ...saved.where((s) => !s.builtIn && !builtInIds.contains(s.id)),
+    ]..sort((a, b) => a.sort.compareTo(b.sort));
+    return merged;
   }
 
   set sources(List<SourceConfig> list) {

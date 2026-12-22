@@ -970,9 +970,18 @@ class PlayerViewModel extends ChangeNotifier {
   Future<void> toggleFullscreen() async {
     if (compactMode || _changingWindow) return;
     _changingWindow = true;
+    final target = !_isFullscreen;
     try {
-      _isFullscreen = !_isFullscreen;
-      await windowManager.setFullScreen(_isFullscreen);
+      await windowManager.setFullScreen(target);
+      _isFullscreen = target;
+    } catch (_) {
+      // Keep the flag synced with the actual window state: if the OS
+      // rejected the request, report the previous state instead of
+      // pretending the window is fullscreen.
+      // If even the query fails, fall back to the previous state.
+      _isFullscreen = await windowManager.isFullScreen().catchError(
+        (_) => !target,
+      );
     } finally {
       _changingWindow = false;
       if (!_disposed) notifyListeners();
@@ -985,7 +994,19 @@ class PlayerViewModel extends ChangeNotifier {
     try {
       final normal = _normalWindow;
       if (normal == null) {
-        if (_isFullscreen) await toggleFullscreen();
+        // Do not delegate to toggleFullscreen here: _changingWindow is
+        // already true, so its guard would silently skip exiting
+        // fullscreen and the compact window would stay fullscreen.
+        if (_isFullscreen) {
+          try {
+            await windowManager.setFullScreen(false);
+            _isFullscreen = false;
+          } catch (_) {
+            _isFullscreen = await windowManager
+                .isFullScreen()
+                .catchError((_) => true);
+          }
+        }
         if (await windowManager.isMaximized()) await windowManager.unmaximize();
         _normalWindow = await windowManager.getBounds();
         closeOverlay();
