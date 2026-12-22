@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:simpletv/data/models/channel.dart';
 import 'package:simpletv/data/services/player_service.dart';
 import 'package:simpletv/ui/view_models/player_view_model.dart';
+import 'package:window_manager/legacy.dart';
 
 class _FakePlayerService extends PlayerService {
   final _states = StreamController<PlaybackInfo>.broadcast();
@@ -29,12 +30,13 @@ class _FakePlayerService extends PlayerService {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('toggleFullscreen keeps the flag when the window request fails', () async {
+  test('toggleFullscreen flag stays in sync with the window state', () async {
     final vm = PlayerViewModel(playerService: _FakePlayerService());
     addTearDown(vm.dispose);
-    // No window_manager plugin in tests: setFullScreen throws, so the
-    // flag must not flip ahead of the actual window state.
+    // The flag must reflect the window's actual state, whether the
+    // request succeeded or the window rejected it.
     await vm.toggleFullscreen();
-    expect(vm.isFullscreen, isFalse);
+    final actual = await windowManager.isFullScreen();
+    expect(vm.isFullscreen, actual);
   });
 }

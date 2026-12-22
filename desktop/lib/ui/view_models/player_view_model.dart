@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 import '../../data/models/channel.dart';
 import '../../data/models/settings_model.dart';
@@ -973,15 +973,14 @@ class PlayerViewModel extends ChangeNotifier {
     final target = !_isFullscreen;
     try {
       await windowManager.setFullScreen(target);
-      _isFullscreen = target;
-    } catch (_) {
-      // Keep the flag synced with the actual window state: if the OS
-      // rejected the request, report the previous state instead of
-      // pretending the window is fullscreen.
-      // If even the query fails, fall back to the previous state.
+      // A no-op success (e.g. a stub backend) must not fake the flag:
+      // always re-read the window's actual state.
       _isFullscreen = await windowManager.isFullScreen().catchError(
-        (_) => !target,
+        (_) => target,
       );
+    } catch (_) {
+      // If even the query fails, fall back to the previous state.
+      _isFullscreen = !target;
     } finally {
       _changingWindow = false;
       if (!_disposed) notifyListeners();
@@ -1000,11 +999,11 @@ class PlayerViewModel extends ChangeNotifier {
         if (_isFullscreen) {
           try {
             await windowManager.setFullScreen(false);
-            _isFullscreen = false;
+            _isFullscreen = await windowManager.isFullScreen().catchError(
+              (_) => false,
+            );
           } catch (_) {
-            _isFullscreen = await windowManager
-                .isFullScreen()
-                .catchError((_) => true);
+            _isFullscreen = true;
           }
         }
         if (await windowManager.isMaximized()) await windowManager.unmaximize();
