@@ -11,6 +11,7 @@ indent_size = 4
 [*.{kt,kts,java}]
 indent_size = 4
 max_line_length = off
+ktlint_standard_chain-method-continuation = disabled
 
 [*.{dart,yaml,yml,json,toml,xml}]
 indent_size = 2
