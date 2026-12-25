@@ -88,6 +88,7 @@ class PlayerController(
             .build()
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (resolution != null) return
                 _state.update { it.copy(buffering = playbackState == Player.STATE_BUFFERING, error = if (playbackState == Player.STATE_READY) null else it.error) }
                 if (playbackState == Player.STATE_READY && player.isPlaying) {
                     checkAndNotifySuccess()
@@ -95,6 +96,7 @@ class PlayerController(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (resolution != null) return
                 _state.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying && player.playbackState == Player.STATE_READY) {
                     checkAndNotifySuccess()
@@ -106,12 +108,14 @@ class PlayerController(
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (resolution != null) return
                 if (videoSize.width > 0) {
                     _state.update { it.copy(videoInfo = "${videoSize.width}×${videoSize.height}") }
                 }
             }
 
             override fun onRenderedFirstFrame() {
+                if (resolution != null) return
                 renderedFrame = true
                 checkAndNotifySuccess()
             }
@@ -203,6 +207,7 @@ class PlayerController(
             start(ch, s.variantIndex, s.archive)
         } else {
             watchdogRetries = 0
+            player.stop()
             _state.update { it.copy(buffering = false, error = reason) }
         }
     }
@@ -224,7 +229,6 @@ class PlayerController(
         resolution?.cancel()
         resolution = null
         val needsResolution = PublicTv.needsResolution(url)
-        if (needsResolution) player.stop()
         val ua = v.userAgent ?: settings.globalUserAgent
         _state.value = PlaybackState(channel, index, archive, buffering = true, paused = false, userAgent = ua)
         stats.reset()
@@ -241,6 +245,7 @@ class PlayerController(
             if (resolved != null) {
                 prepare(v, resolved, ua)
             } else if (!switchAfterFailure(_state.value, channel)) {
+                player.stop()
                 _state.update { it.copy(buffering = false, error = appContext.getString(R.string.error_no_connection)) }
             }
         }
@@ -303,7 +308,10 @@ class PlayerController(
             return
         }
         // TVSources: при ошибке переходим к следующему источнику этого же канала
-        if (!switchAfterFailure(s, ch)) _state.update { it.copy(buffering = false, error = describe(error)) }
+        if (!switchAfterFailure(s, ch)) {
+            player.stop()
+            _state.update { it.copy(buffering = false, error = describe(error)) }
+        }
     }
 
     private fun switchAfterFailure(s: PlaybackState, ch: Channel): Boolean {

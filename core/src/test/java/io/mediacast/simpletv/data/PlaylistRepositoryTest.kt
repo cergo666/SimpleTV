@@ -42,7 +42,13 @@ class PlaylistRepositoryTest {
                 assertEquals("Россия К HD", culture.name)
                 assertEquals("fixture", culture.tvgId)
                 assertEquals("https://example.invalid/logo.png", culture.logo)
-                assertEquals(2.0, culture.variants.single().catchup?.days)
+                assertEquals(
+                    2.0,
+                    culture.variants
+                        .single()
+                        .catchup
+                        ?.days,
+                )
 
                 update.writeText("<html>unavailable</html>")
                 assertFailsWith<IllegalStateException> { repo.refreshOne(fixture) {} }

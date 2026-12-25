@@ -8,7 +8,10 @@ package io.mediacast.simpletv.data
 object M3uParser {
     private val attrRegex = Regex("""([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)"""")
 
-    data class Result(val channels: List<SourceChannel>, val tvgUrl: String?)
+    data class Result(
+        val channels: List<SourceChannel>,
+        val tvgUrl: String?,
+    )
 
     fun parse(
         text: String,
@@ -56,8 +59,14 @@ object M3uParser {
                     val name = namePart(inf).ifBlank { a["tvg-name"] ?: continue }
                     val ch =
                         buildChannel(
-                            name = name, url = line, a = a, header = header, source = source,
-                            group = a["group-title"] ?: group, vlcUa = vlcUa, vlcRef = vlcRef,
+                            name = name,
+                            url = line,
+                            a = a,
+                            header = header,
+                            source = source,
+                            group = a["group-title"] ?: group,
+                            vlcUa = vlcUa,
+                            vlcRef = vlcRef,
                             skipWebPages = skipWebPages,
                         ) ?: continue
                     out += ch
@@ -67,8 +76,7 @@ object M3uParser {
         return Result(out, tvgUrl)
     }
 
-    private fun attrs(s: String): Map<String, String> =
-        attrRegex.findAll(s).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+    private fun attrs(s: String): Map<String, String> = attrRegex.findAll(s).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
 
     /** Часть #EXTINF до запятой-разделителя имени (с учётом кавычек). */
     private fun headPart(inf: String): String {

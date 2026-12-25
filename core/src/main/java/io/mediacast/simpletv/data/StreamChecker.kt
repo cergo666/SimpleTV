@@ -14,7 +14,10 @@ import java.util.concurrent.ConcurrentHashMap
 object StreamChecker {
     enum class Health { REACHABLE, UNAVAILABLE, PLAYING }
 
-    private class Entry(val health: Health, val expiresAt: Long)
+    private class Entry(
+        val health: Health,
+        val expiresAt: Long,
+    )
 
     /** Results are cached so probing is not repeated on every channel switch, but never forever. */
     private const val PLAYING_TTL_MS = 30 * 60 * 1000L
@@ -102,7 +105,12 @@ object StreamChecker {
             text = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF').trimStart()
             if (!text.startsWith("#EXTM3U")) throw IOException("Invalid HLS playlist")
         }
-        val key = keyTag.findAll(text).lastOrNull()?.groupValues?.get(1) ?: return
+        val key =
+            keyTag
+                .findAll(text)
+                .lastOrNull()
+                ?.groupValues
+                ?.get(1) ?: return
         if (!aes128.containsMatchIn(key)) return
         val format = keyFormat.find(key)?.groupValues?.get(1)
         if (format != null && format != "identity") return
@@ -153,7 +161,8 @@ object StreamChecker {
         val variants = channels.flatMap { it.variants }.distinctBy { it.url }
         retainOnly(variants.mapTo(HashSet()) { it.url })
         val semaphore = Semaphore(maxConcurrency)
-        variants.filter { status(it.url) == null }
+        variants
+            .filter { status(it.url) == null }
             .forEach { variant ->
                 launch { semaphore.withPermit { probeUrl(variant, defaultUserAgent) } }
             }

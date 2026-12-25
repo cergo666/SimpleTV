@@ -10,6 +10,8 @@
     <string name="nav_stream">Stream</string>
     <string name="nav_settings">Settings</string>
     <string name="nav_pip">Picture in picture</string>
+    <string name="nav_fullscreen">Fullscreen</string>
+    <string name="nav_exit_fullscreen">Exit fullscreen</string>
     <string name="zap_previous">Previous channel</string>
     <string name="zap_next">Next channel</string>
 

@@ -118,4 +118,41 @@ void main() {
       vm.dispose();
     }
   });
+
+  testWidgets('Buffering spinner waits 2 seconds and resets immediately', (
+    tester,
+  ) async {
+    const channel = Channel(
+      key: 'one',
+      name: 'One',
+      group: 'News',
+      variants: [
+        StreamVariant(
+          url: 'https://cdn.example/one.m3u8',
+          sourceName: 'Primary',
+          kind: StreamKind.generic,
+        ),
+      ],
+    );
+    final player = _FakePlayerService();
+    final vm = PlayerViewModel(playerService: player);
+    try {
+      vm.play(channel);
+      expect(vm.showBuffering, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 1900));
+      expect(vm.showBuffering, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(vm.showBuffering, isTrue);
+
+      player.emit(
+        player.opens.single.copyWith(isPlaying: true, isBuffering: false),
+      );
+      await tester.pump();
+      expect(vm.showBuffering, isFalse);
+    } finally {
+      vm.dispose();
+    }
+  });
 }

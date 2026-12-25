@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,6 +86,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -117,7 +119,14 @@ import kotlin.math.abs
 
 @OptIn(UnstableApi::class)
 @Composable
-fun StvRoot(vm: MainViewModel, onExit: () -> Unit, inPip: Boolean = false, onPip: (() -> Unit)? = null) {
+fun StvRoot(
+    vm: MainViewModel,
+    onExit: () -> Unit,
+    inPip: Boolean = false,
+    onPip: (() -> Unit)? = null,
+    forcedFullscreen: Boolean = false,
+    onToggleFullscreen: ((Boolean) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val uiMode by vm.uiMode.collectAsState()
@@ -226,6 +235,7 @@ fun StvRoot(vm: MainViewModel, onExit: () -> Unit, inPip: Boolean = false, onPip
                 infoVisible = false
                 controlsVisible = false
             }
+            !isTv && forcedFullscreen && onToggleFullscreen != null -> onToggleFullscreen(false)
             System.currentTimeMillis() - lastBack < 2500 -> onExit()
             else -> {
                 lastBack = System.currentTimeMillis()
@@ -304,7 +314,7 @@ fun StvRoot(vm: MainViewModel, onExit: () -> Unit, inPip: Boolean = false, onPip
             .background(Color.Black)
             .focusRequester(rootFocus)
             .onFocusChanged { rootFocused = it.isFocused }
-            .focusable()
+            .focusable(overlay == Overlay.NONE)
             .onKeyEvent(::onKey),
     ) {
         val portrait = !inPip && !isTv && maxHeight > maxWidth
@@ -369,6 +379,15 @@ fun StvRoot(vm: MainViewModel, onExit: () -> Unit, inPip: Boolean = false, onPip
                     )
                 }
             }
+
+            if (portrait && overlay == Overlay.NONE && onToggleFullscreen != null) {
+                RoundButton(
+                    icon = ImageVector.vectorResource(R.drawable.ic_fullscreen),
+                    label = stringResource(R.string.nav_fullscreen),
+                    onClick = { onToggleFullscreen(true) },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(AppSpace.sm),
+                )
+            }
         }
 
         if (loaded && channels.isEmpty() && overlay == Overlay.NONE) {
@@ -426,13 +445,19 @@ fun StvRoot(vm: MainViewModel, onExit: () -> Unit, inPip: Boolean = false, onPip
                 RoundButton(Icons.Default.Home, stringResource(R.string.browse_home)) { vm.setOverlay(Overlay.HOME) }
                 if (!portrait) RoundButton(Icons.AutoMirrored.Filled.List, stringResource(R.string.nav_channels)) { vm.setOverlay(Overlay.PLAYLIST) }
                 if (portrait && vm.previousChannel() != null) {
-                    RoundButton(ImageVector.vectorResource(R.drawable.ic_last_channel), stringResource(R.string.nav_last_channel), vm::playPreviousChannel)
+                    RoundButton(ImageVector.vectorResource(R.drawable.ic_last_channel), stringResource(R.string.nav_last_channel), onClick = vm::playPreviousChannel)
                 }
                 RoundButton(Icons.Default.DateRange, stringResource(R.string.nav_programme)) { vm.setOverlay(if (wide) Overlay.EPG else Overlay.GUIDE) }
                 RoundButton(Icons.Default.Refresh, stringResource(R.string.nav_stream)) { vm.setOverlay(Overlay.STREAM) }
                 RoundButton(Icons.Default.Settings, stringResource(R.string.nav_settings)) { vm.setOverlay(Overlay.SETTINGS) }
+                if (!isTv && onToggleFullscreen != null) {
+                    RoundButton(
+                        ImageVector.vectorResource(if (portrait) R.drawable.ic_fullscreen else R.drawable.ic_fullscreen_exit),
+                        stringResource(if (portrait) R.string.nav_fullscreen else R.string.nav_exit_fullscreen),
+                    ) { onToggleFullscreen(portrait) }
+                }
                 if (onPip != null && playback.channel != null && playback.isPlaying) {
-                    RoundButton(ImageVector.vectorResource(R.drawable.ic_pip), stringResource(R.string.nav_pip), onPip)
+                    RoundButton(ImageVector.vectorResource(R.drawable.ic_pip), stringResource(R.string.nav_pip), onClick = onPip)
                 }
             }
         }
@@ -463,6 +488,7 @@ fun StvRoot(vm: MainViewModel, onExit: () -> Unit, inPip: Boolean = false, onPip
                 onSettings = { vm.setOverlay(Overlay.SETTINGS) },
                 onHome = { vm.setOverlay(Overlay.HOME) },
                 onGuide = if (isTv) ({ vm.setOverlay(Overlay.EPG) }) else null,
+                onStream = if (playback.channel != null) ({ vm.setOverlay(Overlay.STREAM) }) else null,
                 videoPreview = if (usePreview) ({
                     Box(
                         Modifier
@@ -653,6 +679,7 @@ private fun VideoSurface(vm: MainViewModel, resize: Int, modifier: Modifier = Mo
                 useController = false
                 keepScreenOn = true
                 setShutterBackgroundColor(android.graphics.Color.BLACK)
+                setKeepContentOnPlayerReset(true)
                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 isFocusable = false
                 isFocusableInTouchMode = false
@@ -717,6 +744,15 @@ private fun PlaybackStatus(
     modifier: Modifier,
 ) {
     val channel = s.channel
+    var showBuffering by remember(channel?.key, s.variantIndex, s.archive) { mutableStateOf(false) }
+    LaunchedEffect(s.buffering, s.error, channel?.key, s.variantIndex, s.archive) {
+        if (s.buffering && s.error == null && channel != null) {
+            delay(2_000)
+            showBuffering = true
+        } else {
+            showBuffering = false
+        }
+    }
     when {
         s.error != null -> {
             val retryFr = remember { FocusRequester() }
@@ -805,7 +841,7 @@ private fun PlaybackStatus(
                 }
             }
         }
-        s.buffering && channel != null -> Column(
+        showBuffering && s.buffering && channel != null -> Column(
             modifier
                 .clip(RoundedCornerShape(AppRadius.card))
                 .background(C.PanelSolid)
@@ -978,11 +1014,11 @@ private fun InfoBar(
                 Modifier.align(Alignment.CenterHorizontally).padding(top = AppSpace.sm),
                 horizontalArrangement = Arrangement.spacedBy(AppSpace.lg),
             ) {
-                RoundButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.zap_previous), vm::zapBackward)
+                RoundButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.zap_previous), onClick = vm::zapBackward)
                 if (vm.previousChannel() != null) {
-                    RoundButton(ImageVector.vectorResource(R.drawable.ic_last_channel), stringResource(R.string.nav_last_channel), vm::playPreviousChannel)
+                    RoundButton(ImageVector.vectorResource(R.drawable.ic_last_channel), stringResource(R.string.nav_last_channel), onClick = vm::playPreviousChannel)
                 }
-                RoundButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.zap_next), vm::zapForward)
+                RoundButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.zap_next), onClick = vm::zapForward)
             }
         }
     }
@@ -1009,12 +1045,19 @@ private fun StreamPanel(
         vm.controller.qualities()
     }
     val fr = remember { FocusRequester() }
+    val listState = rememberLazyListState()
+    val targetVariantIdx = if (ch != null && ch.variants.size > 1) {
+        s.variantIndex.coerceIn(0, ch.variants.lastIndex)
+    } else {
+        -1
+    }
     val modes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to stringResource(R.string.image_fit),
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM to stringResource(R.string.image_zoom),
         AspectRatioFrameLayout.RESIZE_MODE_FILL to stringResource(R.string.image_fill),
     )
     LaunchedEffect(Unit) {
+        if (targetVariantIdx > 0) listState.scrollToItem(targetVariantIdx + 1)
         delay(80)
         runCatching { fr.requestFocus() }
     }
@@ -1040,7 +1083,16 @@ private fun StreamPanel(
             .padding(AppSpace.lg)
     }
 
-    Column(drawerContainer) {
+    Column(
+        drawerContainer.onPreviewKeyEvent { e ->
+            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) {
+                onClose()
+                true
+            } else {
+                false
+            }
+        },
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Text(
                 stringResource(R.string.stream_title),
@@ -1062,12 +1114,13 @@ private fun StreamPanel(
         }
         LazyColumn(
             Modifier.weight(1f).padding(top = AppSpace.sm),
+            state = listState,
             contentPadding = PaddingValues(AppSpace.xs),
             verticalArrangement = Arrangement.spacedBy(AppSpace.xs),
         ) {
             if (ch != null && ch.variants.size > 1) {
                 item { Section(stringResource(R.string.section_source)) }
-                items(ch.variants.size, key = { i -> ch.variants.getOrNull(i)?.url ?: i }) { i ->
+                items(ch.variants.size, key = { i -> "$i:${ch.variants.getOrNull(i)?.url.orEmpty()}" }) { i ->
                     val v = ch.variants[i]
                     val active = i == s.variantIndex
                     FocusItem(
@@ -1076,7 +1129,7 @@ private fun StreamPanel(
                         containerColor = C.Card,
                         borderColor = C.Border,
                         shape = RoundedCornerShape(AppRadius.control),
-                        focusRequester = if (active) fr else null,
+                        focusRequester = if (i == targetVariantIdx) fr else null,
                         onClick = { vm.selectVariant(ch, i); onClose() },
                     ) { _ ->
                         Row(
@@ -1328,9 +1381,9 @@ private fun Welcome(busy: String?, onRefresh: () -> Unit, onSettings: () -> Unit
 }
 
 @Composable
-private fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     FocusItem(
-        Modifier.size(48.dp),
+        modifier.size(48.dp),
         containerColor = C.PanelSolid,
         borderColor = C.Border,
         liftOnFocus = true,
@@ -1349,6 +1402,11 @@ private fun UpdateDialog(
     onInstall: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val confirmFr = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { confirmFr.requestFocus() }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.update_available_title)) },
@@ -1374,7 +1432,7 @@ private fun UpdateDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onInstall, enabled = busy == null) {
+            TextButton(onClick = onInstall, enabled = busy == null, modifier = Modifier.focusRequester(confirmFr)) {
                 Text(stringResource(R.string.update_download))
             }
         },

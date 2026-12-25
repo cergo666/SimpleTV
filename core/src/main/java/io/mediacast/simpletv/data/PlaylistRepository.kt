@@ -28,8 +28,7 @@ open class PlaylistRepository(
     private val bundled = ConcurrentHashMap<SourceConfig, List<SourceChannel>>()
     private val cultureHdSources = setOf("beeline", "smotrim", "vitrina")
 
-    private fun isBundled(source: SourceConfig): Boolean =
-        source.builtIn && source.urls.any { it.startsWith("asset://") }
+    private fun isBundled(source: SourceConfig): Boolean = source.builtIn && source.urls.any { it.startsWith("asset://") }
 
     private fun onlineUrls(source: SourceConfig) = source.urls.filterNot { it.startsWith("asset://") }
 
@@ -37,7 +36,9 @@ open class PlaylistRepository(
 
     fun needsBundledUpdate(): Boolean =
         settings.sources.any {
-            it.enabled && isBundled(it) && onlineUrls(it).isNotEmpty() &&
+            it.enabled &&
+                isBundled(it) &&
+                onlineUrls(it).isNotEmpty() &&
                 !File(dir, "${onlineCacheId(it)}.json").exists()
         }
 
@@ -55,14 +56,15 @@ open class PlaylistRepository(
             for (src in settings.sources.filter { it.enabled }) {
                 progress.report(Messages[Messages.Key.PLAYLIST_LOADING, src.name])
                 val r = runCatching { refreshSource(src, progress) }
-                r.onSuccess { list ->
-                    onPartial(loadMerged())
-                    report.append("${src.name}: ${list.size}; ")
-                    progress.report(Messages[Messages.Key.PLAYLIST_CHANNELS, src.name, list.size])
-                }.onFailure { e ->
-                    report.append("${src.name}: ${Messages[Messages.Key.PLAYLIST_STATUS_ERROR]} (${e.message}); ")
-                    progress.report(Messages[Messages.Key.PLAYLIST_ERROR, src.name, e.message ?: ""])
-                }
+                r
+                    .onSuccess { list ->
+                        onPartial(loadMerged())
+                        report.append("${src.name}: ${list.size}; ")
+                        progress.report(Messages[Messages.Key.PLAYLIST_CHANNELS, src.name, list.size])
+                    }.onFailure { e ->
+                        report.append("${src.name}: ${Messages[Messages.Key.PLAYLIST_STATUS_ERROR]} (${e.message}); ")
+                        progress.report(Messages[Messages.Key.PLAYLIST_ERROR, src.name, e.message ?: ""])
+                    }
             }
             settings.lastPlaylistUpdate = System.currentTimeMillis()
             settings.playlistStatus = report.toString().trimEnd(' ', ';')
@@ -72,11 +74,10 @@ open class PlaylistRepository(
     suspend fun refreshOne(
         src: SourceConfig,
         progress: Progress,
-    ) =
-        withContext(Dispatchers.IO) {
-            refreshSource(src, progress)
-            Unit
-        }
+    ) = withContext(Dispatchers.IO) {
+        refreshSource(src, progress)
+        Unit
+    }
 
     private suspend fun refreshSource(
         src: SourceConfig,
@@ -107,9 +108,10 @@ open class PlaylistRepository(
     ): List<SourceChannel> {
         val merged = base.associateByTo(LinkedHashMap()) { it.variant.url }
         val cineramaMetadata =
-            base.mapNotNull { channel ->
-                PublicTv.cineramaChannelId(channel.variant.url)?.let { it to channel }
-            }.toMap()
+            base
+                .mapNotNull { channel ->
+                    PublicTv.cineramaChannelId(channel.variant.url)?.let { it to channel }
+                }.toMap()
         for (update in updates) {
             val variant = update.variant
             val existing = merged[variant.url] ?: cineramaMetadata[PublicTv.cineramaChannelId(variant.url)]
@@ -213,39 +215,42 @@ open class PlaylistRepository(
                 sem.withPermit {
                     val ok =
                         runCatching {
-                            Http.open(
-                                ch.variant.url,
-                                ch.variant.userAgent ?: UserAgents.DUMP_CHECK,
-                                method = method,
-                                connectTimeoutMs = timeout,
-                                readTimeoutMs = timeout,
-                                followRedirects = false,
-                            ).use { it.code == 200 || it.code == 302 || it.code == 301 || it.code == 307 }
+                            Http
+                                .open(
+                                    ch.variant.url,
+                                    ch.variant.userAgent ?: UserAgents.DUMP_CHECK,
+                                    method = method,
+                                    connectTimeoutMs = timeout,
+                                    readTimeoutMs = timeout,
+                                    followRedirects = false,
+                                ).use { it.code == 200 || it.code == 302 || it.code == 301 || it.code == 307 }
                         }.getOrDefault(false)
                     ok
                 }
             val first =
-                list.map { ch ->
-                    async(Dispatchers.IO) {
-                        val ok = probe(ch, "HEAD", 4000)
-                        val n = done.incrementAndGet()
-                        if (ok) good.incrementAndGet()
-                        if (n % 25 == 0 || n == list.size) progress.report(Messages[Messages.Key.PLAYLIST_CHECKING, src.name, n, list.size, good.get()])
-                        ch to ok
-                    }
-                }.awaitAll()
+                list
+                    .map { ch ->
+                        async(Dispatchers.IO) {
+                            val ok = probe(ch, "HEAD", 4000)
+                            val n = done.incrementAndGet()
+                            if (ok) good.incrementAndGet()
+                            if (n % 25 == 0 || n == list.size) progress.report(Messages[Messages.Key.PLAYLIST_CHECKING, src.name, n, list.size, good.get()])
+                            ch to ok
+                        }
+                    }.awaitAll()
             val retry = first.filter { !it.second }.map { it.first }
             done.set(0)
             val second =
-                retry.map { ch ->
-                    async(Dispatchers.IO) {
-                        val ok = probe(ch, "GET", 6000)
-                        val n = done.incrementAndGet()
-                        if (ok) good.incrementAndGet()
-                        if (n % 25 == 0 || n == retry.size) progress.report(Messages[Messages.Key.PLAYLIST_RECHECKING, src.name, n, retry.size, good.get()])
-                        ch to ok
-                    }
-                }.awaitAll()
+                retry
+                    .map { ch ->
+                        async(Dispatchers.IO) {
+                            val ok = probe(ch, "GET", 6000)
+                            val n = done.incrementAndGet()
+                            if (ok) good.incrementAndGet()
+                            if (n % 25 == 0 || n == retry.size) progress.report(Messages[Messages.Key.PLAYLIST_RECHECKING, src.name, n, retry.size, good.get()])
+                            ch to ok
+                        }
+                    }.awaitAll()
             val okSet = (first + second).filter { it.second }.map { it.first.variant.url }.toHashSet()
             list.filter { it.variant.url in okSet }
         }
@@ -366,7 +371,9 @@ open class PlaylistRepository(
             tvgName = o.optString("tn").ifBlank { null },
             variant =
                 StreamVariant(
-                    url = o.getString("u"), sourceId = o.getString("s"), sourceName = o.getString("sn"),
+                    url = o.getString("u"),
+                    sourceId = o.getString("s"),
+                    sourceName = o.getString("sn"),
                     kind = StreamKind.valueOf(o.optString("k", "GENERIC")),
                     userAgent = o.optString("ua").ifBlank { null },
                     referer = o.optString("ref").ifBlank { null },

@@ -3,9 +3,24 @@ package io.mediacast.simpletv.data
 object Text {
     private val superscript =
         mapOf(
-            'ᴴ' to "h", 'ᴰ' to "d", 'ᴼ' to "o", 'ᴿ' to "r", 'ᴵ' to "i", 'ᴳ' to "g",
-            'ᵁ' to "u", 'ᴷ' to "k", 'ᴬ' to "a", 'ᴮ' to "b", 'ᴱ' to "e", 'ᴹ' to "m",
-            'ᴺ' to "n", 'ᴾ' to "p", 'ᵀ' to "t", 'ᵂ' to "w", '⁺' to "+", '⁴' to "4",
+            'ᴴ' to "h",
+            'ᴰ' to "d",
+            'ᴼ' to "o",
+            'ᴿ' to "r",
+            'ᴵ' to "i",
+            'ᴳ' to "g",
+            'ᵁ' to "u",
+            'ᴷ' to "k",
+            'ᴬ' to "a",
+            'ᴮ' to "b",
+            'ᴱ' to "e",
+            'ᴹ' to "m",
+            'ᴺ' to "n",
+            'ᴾ' to "p",
+            'ᵀ' to "t",
+            'ᵂ' to "w",
+            '⁺' to "+",
+            '⁴' to "4",
         )
 
     /**
@@ -25,7 +40,8 @@ object Text {
             }
         }
         // "ᴴᴰ" даёт "hd" вплотную к имени — отделяем, но не ломаем FHD/UHD
-        return sb.toString()
+        return sb
+            .toString()
             .replace(Regex("(?<=[^ fu])hd$"), " hd")
             .replace(Regex("(?<=[а-яa-z])(?=\\d)"), " ")
             .replace(Regex("(?<=\\d)(?=[а-яa-z])"), " ")
@@ -54,8 +70,7 @@ object Text {
         return ByteArray(h.length / 2) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
     }
 
-    fun bytesToB64Url(b: ByteArray): String =
-        encodeBase64(b).replace('+', '-').replace('/', '_').trimEnd('=')
+    fun bytesToB64Url(b: ByteArray): String = encodeBase64(b).replace('+', '-').replace('/', '_').trimEnd('=')
 
     /** Декодирование m3u: UTF-8, при явных ошибках — windows-1251 (TypeCoding в TVSources). */
     fun decodePlaylist(bytes: ByteArray): String {

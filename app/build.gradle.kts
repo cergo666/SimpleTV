@@ -53,7 +53,8 @@ val configuredTlsPins =
 // Единый источник версии для локальных сборок. CI передаёт VERSION_NAME/VERSION_CODE.
 val versionProps =
     Properties().apply {
-        rootProject.file("version.properties")
+        rootProject
+            .file("version.properties")
             .takeIf { it.exists() }
             ?.inputStream()
             ?.use { load(it) }

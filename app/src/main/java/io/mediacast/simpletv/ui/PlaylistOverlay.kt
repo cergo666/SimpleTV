@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -92,6 +93,7 @@ fun PlaylistOverlay(
     embedded: Boolean = false,
     onHome: (() -> Unit)? = null,
     onGuide: (() -> Unit)? = null,
+    onStream: (() -> Unit)? = null,
     videoPreview: (@Composable () -> Unit)? = null,
 ) {
     val all by vm.channels.collectAsState()
@@ -212,6 +214,7 @@ fun PlaylistOverlay(
                     onSettings = onSettings,
                     onHome = onHome,
                     onGuide = onGuide,
+                    onStream = onStream,
                     now = now,
                     modifier = Modifier.weight(0.24f).fillMaxHeight(),
                 )
@@ -355,11 +358,13 @@ private fun GroupsColumn(
     onSettings: () -> Unit,
     onHome: (() -> Unit)?,
     onGuide: (() -> Unit)?,
+    onStream: (() -> Unit)?,
     now: Long,
     modifier: Modifier,
 ) {
     val homeFr = remember { FocusRequester() }
     val guideFr = remember { FocusRequester() }
+    val streamFr = remember { FocusRequester() }
     val settingsFr = remember { FocusRequester() }
     Column(
         modifier.onPreviewKeyEvent { e ->
@@ -466,7 +471,7 @@ private fun GroupsColumn(
                                     }
                                 }
                                 e.key == Key.DirectionDown && idx == groups.lastIndex ->
-                                    runCatching { settingsFr.requestFocus() }.isSuccess
+                                    runCatching { (if (onStream != null) streamFr else settingsFr).requestFocus() }.isSuccess
                                 else -> false
                             }
                         },
@@ -499,12 +504,35 @@ private fun GroupsColumn(
             }
         }
         HorizontalDivider(color = C.Divider, modifier = Modifier.padding(vertical = AppSpace.xs))
+        if (onStream != null) {
+            FocusItem(
+                Modifier
+                    .fillMaxWidth()
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            Key.DirectionUp -> runCatching { selectedFocusRequester.requestFocus() }.isSuccess
+                            Key.DirectionDown -> runCatching { settingsFr.requestFocus() }.isSuccess
+                            else -> false
+                        }
+                    },
+                shape = RoundedCornerShape(AppRadius.control),
+                focusRequester = streamFr,
+                onClick = onStream,
+            ) { _ ->
+                Row(Modifier.padding(horizontal = AppSpace.md, vertical = AppSpace.sm), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Refresh, null, tint = C.Text2, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(AppSpace.sm))
+                    Text(stringResource(R.string.nav_stream), color = C.Text2, fontSize = AppType.body)
+                }
+            }
+        }
         FocusItem(
             Modifier
                 .fillMaxWidth()
                 .onPreviewKeyEvent { e ->
                     if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
-                        runCatching { selectedFocusRequester.requestFocus() }.isSuccess
+                        runCatching { (if (onStream != null) streamFr else selectedFocusRequester).requestFocus() }.isSuccess
                     } else {
                         false
                     }

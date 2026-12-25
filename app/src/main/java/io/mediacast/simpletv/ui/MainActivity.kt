@@ -27,6 +27,17 @@ import io.mediacast.simpletv.StvApp.enforceReleaseDebuggerPolicy
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private var inPip by mutableStateOf(false)
+    private var forcedFullscreen by mutableStateOf(false)
+
+    private fun toggleFullscreen(enter: Boolean) {
+        if (isTelevision(this)) return
+        forcedFullscreen = enter
+        requestedOrientation = if (enter) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        }
+    }
 
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < 26 || isTelevision(this) ||
@@ -50,6 +61,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         resumePlayback = savedInstanceState?.getBoolean(STATE_RESUME_PLAYBACK) ?: false
+        forcedFullscreen = savedInstanceState?.getBoolean(STATE_FORCED_FULLSCREEN) ?: false
         if (effectiveIsTv(this, vm.settings.uiMode)) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
@@ -62,7 +74,14 @@ class MainActivity : ComponentActivity() {
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         setContent {
             StvTheme {
-                StvRoot(vm, onExit = { finish() }, inPip = inPip, onPip = if (canPip) ::enterPip else null)
+                StvRoot(
+                    vm = vm,
+                    onExit = { finish() },
+                    inPip = inPip,
+                    onPip = if (canPip) ::enterPip else null,
+                    forcedFullscreen = forcedFullscreen,
+                    onToggleFullscreen = if (!isTelevision(this)) ::toggleFullscreen else null,
+                )
             }
         }
         // Диалог подтверждения — после создания UI и только при первом запуске:
@@ -115,6 +134,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_RESUME_PLAYBACK, resumePlayback)
+        outState.putBoolean(STATE_FORCED_FULLSCREEN, forcedFullscreen)
     }
 
     override fun onStop() {
@@ -172,6 +192,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val STATE_RESUME_PLAYBACK = "resume_playback"
+        private const val STATE_FORCED_FULLSCREEN = "forced_fullscreen"
     }
 }
 

@@ -200,6 +200,5 @@ object Http {
         url: String,
         userAgent: String?,
         headers: Map<String, String> = emptyMap(),
-    ): String =
-        Text.decodePlaylist(getBytes(url, userAgent, headers))
+    ): String = Text.decodePlaylist(getBytes(url, userAgent, headers))
 }

@@ -8,60 +8,67 @@ import 'package:package_info_plus/package_info_plus.dart';
 class AppUpdate {
   final String version;
   final Map<String, String> assets;
+  final Map<String, String> checksums;
   final String? checksumsUrl;
   final String releaseUrl;
 
   const AppUpdate({
     required this.version,
     required this.assets,
+    this.checksums = const {},
     required this.checksumsUrl,
     required this.releaseUrl,
   });
 }
 
-/// Проверка и установка обновлений с GitHub Releases.
+/// Проверка и установка обновлений с GitHub Releases без обращений к REST API.
 class UpdateService {
-  static const _api =
-      'https://api.github.com/repos/cergo666/SimpleTV/releases/latest';
+  static const _releaseBase = 'https://github.com/cergo666/SimpleTV/releases';
+  static const _checksumsUrl = '$_releaseBase/latest/download/SHA256SUMS';
+  static final _checksumLine = RegExp(r'^([0-9a-fA-F]{64})\s+\*?(\S+)$');
+  static final _assetVersion = RegExp(r'^SimpleTV-(\d+\.\d+\.\d+)(?:\.apk|-)');
   final http.Client _client = http.Client();
 
   Future<AppUpdate?> check() async {
     final current = (await PackageInfo.fromPlatform()).version;
     final response = await _client
         .get(
-          Uri.parse(_api),
-          headers: {
-            'Accept': 'application/vnd.github+json',
-            'User-Agent': 'SimpleTV/$current',
-          },
+          Uri.parse(_checksumsUrl),
+          headers: {'Accept': 'text/plain', 'User-Agent': 'SimpleTV/$current'},
         )
         .timeout(const Duration(seconds: 12));
     if (response.statusCode != 200) return null;
-    final release = jsonDecode(response.body) as Map<String, dynamic>;
-    final version = (release['tag_name'] as String? ?? '').replaceFirst(
-      RegExp(r'^v'),
-      '',
-    );
-    if (version.isEmpty || !isNewer(version, current)) return null;
+    return parseChecksums(response.body, current);
+  }
 
+  static AppUpdate? parseChecksums(String body, String currentVersion) {
+    String? version;
     final assets = <String, String>{};
-    String? checksumsUrl;
-    for (final raw in (release['assets'] as List<dynamic>? ?? const [])) {
-      final asset = raw as Map<String, dynamic>;
-      final name = asset['name'] as String? ?? '';
-      final url = asset['browser_download_url'] as String? ?? '';
-      if (name.isEmpty || url.isEmpty) continue;
-      if (name == 'SHA256SUMS') {
-        checksumsUrl = url;
-      } else {
-        assets[name] = url;
-      }
+    final checksums = <String, String>{};
+    for (final rawLine in const LineSplitter().convert(body)) {
+      final match = _checksumLine.firstMatch(rawLine.trim());
+      if (match == null) continue;
+      final hash = match.group(1)!.toLowerCase();
+      final name = match.group(2)!;
+      final versionMatch = _assetVersion.firstMatch(name);
+      if (versionMatch == null) continue;
+      final candidateVersion = versionMatch.group(1)!;
+      version ??= candidateVersion;
+      if (candidateVersion != version) continue;
+      assets[name] = '$_releaseBase/download/v$version/$name';
+      checksums[name] = hash;
+    }
+    if (version == null ||
+        assets.isEmpty ||
+        !isNewer(version, currentVersion)) {
+      return null;
     }
     return AppUpdate(
       version: version,
       assets: assets,
-      checksumsUrl: checksumsUrl,
-      releaseUrl: release['html_url'] as String? ?? '',
+      checksums: checksums,
+      checksumsUrl: '$_releaseBase/download/v$version/SHA256SUMS',
+      releaseUrl: '$_releaseBase/tag/v$version',
     );
   }
 
@@ -78,7 +85,8 @@ class UpdateService {
   ) async {
     final url = update.assets[assetName];
     if (url == null) throw StateError('Release asset not found: $assetName');
-    final expected = await _checksum(update, assetName);
+    final expected =
+        update.checksums[assetName] ?? await _checksum(update, assetName);
     if (expected == null) {
       throw const FormatException('Missing SHA256SUMS');
     }

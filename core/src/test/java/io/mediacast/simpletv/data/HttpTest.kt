@@ -61,16 +61,17 @@ class HttpTest {
                 exchange.sendResponseHeaders(302, -1)
             }
         val body =
-            Http.open(
-                "http://127.0.0.1:${origin.address.port}/start",
-                "test",
-                headers =
-                    mapOf(
-                        "Authorization" to "Bearer secret",
-                        "Cookie" to "sid=1",
-                        "X-Keep" to "yes",
-                    ),
-            ).use { it.body?.readBytes()?.decodeToString() }
+            Http
+                .open(
+                    "http://127.0.0.1:${origin.address.port}/start",
+                    "test",
+                    headers =
+                        mapOf(
+                            "Authorization" to "Bearer secret",
+                            "Cookie" to "sid=1",
+                            "X-Keep" to "yes",
+                        ),
+                ).use { it.body?.readBytes()?.decodeToString() }
         assertEquals("auth=null;cookie=null;keep=yes", body)
     }
 
@@ -92,11 +93,12 @@ class HttpTest {
             }
         origin = server
         val body =
-            Http.open(
-                "http://127.0.0.1:${server.address.port}/start",
-                "test",
-                headers = mapOf("Authorization" to "Bearer secret"),
-            ).use { it.body?.readBytes()?.decodeToString() }
+            Http
+                .open(
+                    "http://127.0.0.1:${server.address.port}/start",
+                    "test",
+                    headers = mapOf("Authorization" to "Bearer secret"),
+                ).use { it.body?.readBytes()?.decodeToString() }
         assertEquals("auth=Bearer secret", body)
     }
 
@@ -118,7 +120,8 @@ class HttpTest {
     fun acceptsUppercaseHttpScheme() {
         val server = server { exchange -> reply(exchange, "ok") }
         val body =
-            Http.open("HTTP://127.0.0.1:${server.address.port}/upper", "test")
+            Http
+                .open("HTTP://127.0.0.1:${server.address.port}/upper", "test")
                 .use { it.body?.readBytes()?.decodeToString() }
         assertEquals("ok", body)
     }

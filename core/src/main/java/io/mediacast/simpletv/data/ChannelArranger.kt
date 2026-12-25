@@ -67,8 +67,7 @@ object ChannelArranger {
     fun isAdult(
         name: String,
         group: String?,
-    ): Boolean =
-        (group != null && adultGroupRegex.containsMatchIn(group)) || adultRegex.containsMatchIn(name)
+    ): Boolean = (group != null && adultGroupRegex.containsMatchIn(group)) || adultRegex.containsMatchIn(name)
 
     fun isOtherTimezone(name: String): Boolean = tzRegex.containsMatchIn(name)
 
@@ -92,7 +91,8 @@ object ChannelArranger {
     fun isOtt(name: String): Boolean = ottRegex.containsMatchIn(name)
 
     fun cleanOtt(name: String): String =
-        name.replace(ottMarkerRegex, " ")
+        name
+            .replace(ottMarkerRegex, " ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -119,8 +119,7 @@ object ChannelArranger {
 
     private val sdPath = Regex("""/(?:ch_[^/]*sd|sd)(?:/|$)""", RegexOption.IGNORE_CASE)
 
-    private fun isExplicitSd(v: StreamVariant): Boolean =
-        sdPath.containsMatchIn(v.url.substringBefore('?').substringBefore('#'))
+    private fun isExplicitSd(v: StreamVariant): Boolean = sdPath.containsMatchIn(v.url.substringBefore('?').substringBefore('#'))
 
     fun arrange(
         list: List<Channel>,

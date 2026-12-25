@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -67,6 +70,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -106,6 +110,7 @@ fun SettingsScreen(vm: MainViewModel, isTv: Boolean, wide: Boolean, onClose: () 
     val firstFr = remember { FocusRequester() }
     val sectionFrs = remember(sections.size) { List(sections.size) { FocusRequester() } }
     val contentFr = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var focusContentNonce by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         delay(80)
@@ -114,7 +119,9 @@ fun SettingsScreen(vm: MainViewModel, isTv: Boolean, wide: Boolean, onClose: () 
     LaunchedEffect(focusContentNonce) {
         if (focusContentNonce == 0) return@LaunchedEffect
         delay(40)
-        runCatching { contentFr.requestFocus() }
+        if (runCatching { contentFr.requestFocus() }.isFailure) {
+            focusManager.moveFocus(FocusDirection.Right)
+        }
     }
 
     Box(
@@ -131,7 +138,7 @@ fun SettingsScreen(vm: MainViewModel, isTv: Boolean, wide: Boolean, onClose: () 
                     3 -> UaSection(vm, contentFr, bump) { edit = it }
                     4 -> PlaybackSection(vm, contentFr, bump)
                     5 -> AppearanceSection(vm, isTv, contentFr, bump)
-                    else -> AboutSection(vm)
+                    else -> AboutSection(vm, contentFr)
                 }
             }
         }
@@ -172,6 +179,7 @@ fun SettingsScreen(vm: MainViewModel, isTv: Boolean, wide: Boolean, onClose: () 
                             focusRequester = sectionFrs[i],
                             onFocus = { section = i },
                             onClick = {
+                                runCatching { sectionFrs[i].requestFocus() }
                                 section = i
                                 focusContentNonce++
                             },
@@ -293,8 +301,16 @@ private fun PlaylistsSection(vm: MainViewModel, firstFr: FocusRequester, bump: (
     val statusText = status(context, s.lastPlaylistUpdate, s.playlistStatus)
     val invalidUrl = stringResource(R.string.error_invalid_url)
     val firstSourceId = sources.firstOrNull()?.id
+    val listState = rememberLazyListState()
+    val targetSourceId by remember(listState, sources) {
+        derivedStateOf {
+            val visibleIds = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            sources.firstOrNull { it.id in visibleIds }?.id ?: firstSourceId
+        }
+    }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(AppSpace.xs),
         verticalArrangement = Arrangement.spacedBy(AppSpace.sm),
     ) {
@@ -306,7 +322,7 @@ private fun PlaylistsSection(vm: MainViewModel, firstFr: FocusRequester, bump: (
                     src.urls.joinToString("\n") + (src.streamUserAgent?.let { "\nUA: $it" } ?: ""),
                     src.enabled,
                     inCard = true,
-                    focusRequester = if (src.id == firstSourceId) firstFr else null,
+                    focusRequester = if (src.id == targetSourceId) firstFr else null,
                 ) {
                     vm.updateSource(src.copy(enabled = !src.enabled))
                     bump()
@@ -450,8 +466,16 @@ private fun EpgSection(vm: MainViewModel, firstFr: FocusRequester, bump: () -> U
     val statusText = status(context, s.lastEpgUpdate, s.epgStatus)
     val invalidUrl = stringResource(R.string.error_invalid_url)
     val firstEpgId = epgSources.firstOrNull()?.id
+    val listState = rememberLazyListState()
+    val targetEpgId by remember(listState, epgSources) {
+        derivedStateOf {
+            val visibleIds = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet()
+            epgSources.firstOrNull { it.id in visibleIds }?.id ?: firstEpgId
+        }
+    }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(AppSpace.xs),
         verticalArrangement = Arrangement.spacedBy(AppSpace.sm),
     ) {
@@ -474,7 +498,7 @@ private fun EpgSection(vm: MainViewModel, firstFr: FocusRequester, bump: () -> U
                     src.url,
                     src.enabled,
                     inCard = true,
-                    focusRequester = if (src.id == firstEpgId) firstFr else null,
+                    focusRequester = if (src.id == targetEpgId) firstFr else null,
                 ) {
                     vm.updateEpgSource(src.copy(enabled = !src.enabled))
                     bump()
@@ -735,7 +759,7 @@ private fun accentLabel(palette: AccentPalette): String = stringResource(
 )
 
 @Composable
-private fun AboutSection(vm: MainViewModel) {
+private fun AboutSection(vm: MainViewModel, firstFr: FocusRequester) {
     val busy by vm.updateBusy.collectAsState()
     LazyColumn(contentPadding = PaddingValues(AppSpace.xs)) {
         item {
@@ -754,6 +778,7 @@ private fun AboutSection(vm: MainViewModel) {
                 busy ?: stringResource(R.string.check_updates),
                 stringResource(R.string.check_updates_desc),
                 icon = Icons.Default.Refresh,
+                focusRequester = firstFr,
             ) {
                 vm.checkForUpdates(manual = true)
             }

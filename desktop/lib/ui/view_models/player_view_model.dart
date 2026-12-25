@@ -141,6 +141,9 @@ class PlayerViewModel extends ChangeNotifier {
   Timer? _epgRefreshTimer;
   Timer? _zapDebounceTimer;
   Timer? _stallTimer;
+  Timer? _bufferingDelayTimer;
+  bool _showBuffering = false;
+  bool get showBuffering => _showBuffering;
   int _attemptId = 0;
   bool _hasPlaybackProgress = false;
   Duration _lastWatchdogPosition = Duration.zero;
@@ -535,6 +538,7 @@ class PlayerViewModel extends ChangeNotifier {
       archive: archive,
       isBuffering: true,
     );
+    _syncBufferingIndicator();
     showInfoBar(temporary: true);
     notifyListeners();
 
@@ -606,8 +610,34 @@ class PlayerViewModel extends ChangeNotifier {
       _armWatchdog(info.attemptId);
     }
     if (_uiPlaybackChanged(previous, info)) {
+      _syncBufferingIndicator();
       notifyListeners();
+    } else {
+      _syncBufferingIndicator();
     }
+  }
+
+  void _syncBufferingIndicator() {
+    final shouldDelay =
+        _playbackInfo.isBuffering &&
+        _playbackInfo.channel != null &&
+        _playbackInfo.error == null;
+    if (!shouldDelay) {
+      _bufferingDelayTimer?.cancel();
+      _bufferingDelayTimer = null;
+      _showBuffering = false;
+      return;
+    }
+    if (_showBuffering || _bufferingDelayTimer?.isActive == true) return;
+    _bufferingDelayTimer = Timer(const Duration(seconds: 2), () {
+      if (_disposed) return;
+      if (_playbackInfo.isBuffering &&
+          _playbackInfo.channel != null &&
+          _playbackInfo.error == null) {
+        _showBuffering = true;
+        notifyListeners();
+      }
+    });
   }
 
   static bool _uiPlaybackChanged(PlaybackInfo a, PlaybackInfo b) =>
@@ -1122,6 +1152,7 @@ class PlayerViewModel extends ChangeNotifier {
     _epgRefreshTimer?.cancel();
     _zapDebounceTimer?.cancel();
     _stallTimer?.cancel();
+    _bufferingDelayTimer?.cancel();
     _probeNotifyTimer?.cancel();
     streamChecker.cancelProbe();
     _playerSubscription.cancel();

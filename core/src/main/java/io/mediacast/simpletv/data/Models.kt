@@ -65,8 +65,7 @@ data class Programme(
 ) {
     fun isNow(now: Long) = now in start until stop
 
-    fun progress(now: Long): Float =
-        if (stop <= start) 0f else ((now - start).toFloat() / (stop - start)).coerceIn(0f, 1f)
+    fun progress(now: Long): Float = if (stop <= start) 0f else ((now - start).toFloat() / (stop - start)).coerceIn(0f, 1f)
 }
 
 data class PlaybackState(
@@ -81,7 +80,12 @@ data class PlaybackState(
     val userAgent: String? = null,
 )
 
-data class Quality(val label: String, val height: Int, val groupIndex: Int, val trackIndex: Int)
+data class Quality(
+    val label: String,
+    val height: Int,
+    val groupIndex: Int,
+    val trackIndex: Int,
+)
 
 data class StreamStats(
     val protocol: String = "—",

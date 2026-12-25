@@ -259,8 +259,6 @@ class PlayerService {
       _reportedProgress = false;
       _stateController.add(_info);
       try {
-        await player.stop();
-        if (attemptId != _requestedAttempt) return;
         await _open(
           channel,
           attemptId: attemptId,
@@ -276,6 +274,7 @@ class PlayerService {
         // чтобы watchdog/view-model перевели канал на следующий источник.
         _diagnostic('open timed out after ${_openTimeout.inSeconds}s');
         _acceptPlayerEvents = false;
+        unawaited(player.stop().catchError((_) {}));
         _info = _info.copyWith(
           error: L10n.t.openStreamError,
           isPlaying: false,
@@ -286,6 +285,7 @@ class PlayerService {
         if (attemptId != _requestedAttempt || _stateController.isClosed) return;
         _diagnostic('open raised ${error.runtimeType}');
         _acceptPlayerEvents = false;
+        unawaited(player.stop().catchError((_) {}));
         _info = _info.copyWith(
           error: L10n.t.openStreamError,
           isPlaying: false,
@@ -563,6 +563,8 @@ class PlayerService {
       await Future.wait([
         set('ytdl', 'no'),
         set('cache-on-disk', 'no'),
+        // Оставляем последний кадр на экране при смене потока для плавного переключения.
+        set('keep-open', 'yes'),
         // Как --http-reconnect и --adaptive-logic=highest в vlcrc прародителя.
         set('cache-pause-initial', 'no'),
         set('network-timeout', '20'),

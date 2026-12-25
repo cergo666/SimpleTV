@@ -506,8 +506,8 @@ class _MainScreenState extends State<MainScreen> with WindowListener {
                         ),
                       ),
 
-                      // Спиннер буферизации
-                      if (info.isBuffering && info.channel != null)
+                      // Спиннер буферизации (с задержкой 2 с, чтобы не мигать при быстром переключении)
+                      if (vm.showBuffering && info.channel != null)
                         Center(
                           child: Container(
                             padding: const EdgeInsets.all(AppSpace.xl),

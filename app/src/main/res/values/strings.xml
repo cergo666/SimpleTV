@@ -11,6 +11,8 @@
     <string name="nav_stream">Поток</string>
     <string name="nav_settings">Настройки</string>
     <string name="nav_pip">Картинка в картинке</string>
+    <string name="nav_fullscreen">На весь экран</string>
+    <string name="nav_exit_fullscreen">Свернуть видео</string>
     <string name="zap_previous">Предыдущий канал</string>
     <string name="zap_next">Следующий канал</string>
 
