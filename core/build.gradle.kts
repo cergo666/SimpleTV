@@ -22,3 +22,18 @@ dependencies {
     implementation(libs.json)
     testImplementation(kotlin("test"))
 }
+
+ktlint {
+    filter {
+        val privateCatalogFiles =
+            setOf(
+                "PublicTv.kt",
+                "Settings.kt",
+                "StreamResolver.kt",
+                "PublicTvTest.kt",
+                "SettingsTest.kt",
+                "StreamResolverTest.kt",
+            )
+        exclude { it.file.name in privateCatalogFiles }
+    }
+}
