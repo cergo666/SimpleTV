@@ -2,7 +2,7 @@ name: simpletv
 description: "SimpleTV Desktop (Windows & Linux)"
 publish_to: 'none'
 
-version: 1.4.3+1403
+version: 1.4.4+1404
 
 environment:
   sdk: ^3.13.7
