@@ -1,6 +1,11 @@
 package io.mediacast.simpletv.data
 
 object Text {
+    private val quality = Regex("\\b(hd|fhd|uhd|4k|orig|ott|sd|50|hevc|h265)\\b")
+    private val spaces = Regex("\\s+")
+    private val afterDigit = Regex("(?<=\\d)(?=[а-яa-z])")
+    private val beforeDigit = Regex("(?<=[а-яa-z])(?=\\d)")
+    private val hdSuffix = Regex("(?<=[^ fu])hd$")
     private val superscript =
         mapOf(
             'ᴴ' to "h",
@@ -42,18 +47,18 @@ object Text {
         // "ᴴᴰ" даёт "hd" вплотную к имени — отделяем, но не ломаем FHD/UHD
         return sb
             .toString()
-            .replace(Regex("(?<=[^ fu])hd$"), " hd")
-            .replace(Regex("(?<=[а-яa-z])(?=\\d)"), " ")
-            .replace(Regex("(?<=\\d)(?=[а-яa-z])"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(hdSuffix, " hd")
+            .replace(beforeDigit, " ")
+            .replace(afterDigit, " ")
+            .replace(spaces, " ")
             .trim()
     }
 
     /** Более грубый ключ для EPG: без HD/orig/(ott)/+0. */
     fun looseKey(name: String): String =
         channelKey(name)
-            .replace(Regex("\\b(hd|fhd|uhd|4k|orig|ott|sd|50|hevc|h265)\\b"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(quality, " ")
+            .replace(spaces, " ")
             .trim()
 
     fun decode64(s: String): String {

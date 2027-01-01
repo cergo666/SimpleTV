@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show FlutterError;
@@ -25,6 +26,7 @@ class PlaylistRepository {
   final Directory? cacheDirectory;
   final _sourceChannels = <String, List<ParsedSourceChannel>>{};
   final _bundledChannels = <String, List<ParsedSourceChannel>>{};
+  final _attempts = <String, DateTime>{};
   final _sourceStatuses = <String, SourceRefreshStatus>{};
   Future<void>? _cacheLoad;
   String? _cacheKey;
@@ -32,6 +34,33 @@ class PlaylistRepository {
   List<Channel> _mergedChannels = [];
 
   SourceRefreshStatus? sourceStatus(String id) => _sourceStatuses[id];
+
+  static final _bundledAt = DateTime.utc(2027, 1, 1);
+
+  bool needsRefresh(List<SourceConfig> sources, DateTime now) {
+    for (final source in sources.where((s) => s.enabled)) {
+      final bundled = _isBundled(source);
+      if (bundled && source.urls.every(_isAsset)) continue;
+      final attempt = _attempts[source.id];
+      if (attempt != null &&
+          !now.isBefore(attempt) &&
+          now.difference(attempt) < const Duration(hours: 1)) {
+        continue;
+      }
+      final cached = _sourceChannels[source.id]?.isNotEmpty == true;
+      final packaged = _bundledChannels[source.id]?.isNotEmpty == true;
+      if (!cached && !packaged) return true;
+      final last = _sourceStatuses[source.id]?.lastSuccess;
+      final since = packaged && (last == null || last.isBefore(_bundledAt))
+          ? _bundledAt
+          : last;
+      if (since == null ||
+          now.difference(since) >= Duration(days: bundled ? 7 : 1)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   bool get isLoading => _refresh != null;
 
@@ -174,9 +203,13 @@ class PlaylistRepository {
           final source = sources.where((s) => s.id == entry.key).firstOrNull;
           if (source != null &&
               _isBundled(source) &&
-              snapshot['onlineOnly'] != true) {
+              snapshot['catalogVersion'] != 2) {
             continue;
           }
+          final attempt = DateTime.tryParse(
+            snapshot['attempt'] as String? ?? '',
+          );
+          if (attempt != null) _attempts[entry.key] = attempt;
           final lastSuccess = snapshot['lastSuccess'] as String?;
           _sourceStatuses[entry.key] = (
             lastSuccess: lastSuccess == null
@@ -262,11 +295,13 @@ class PlaylistRepository {
     List<SourceConfig> sources,
     ArrangerOptions options, {
     void Function(String msg)? onProgress,
+    bool automatic = false,
   }) {
     return _refresh ??= _refreshAll(
       sources,
       options,
       onProgress,
+      automatic,
     ).whenComplete(() => _refresh = null);
   }
 
@@ -274,41 +309,50 @@ class PlaylistRepository {
     List<SourceConfig> sources,
     ArrangerOptions options,
     void Function(String msg)? onProgress,
+    bool automatic,
   ) async {
     await _ensureCache(sources);
     final sortedSources = [...sources]
       ..sort((a, b) => a.sort.compareTo(b.sort));
-    for (final source in sortedSources.where((s) => s.enabled)) {
-      onProgress?.call(L10n.t.loadingPlaylist(source.name));
-      final bundled = _isBundled(source);
-      final urls = bundled
-          ? source.urls.where((url) => !_isAsset(url))
-          : source.urls;
-      if (urls.isEmpty && bundled) {
-        _sourceStatuses[source.id] = (
-          lastSuccess: DateTime.now(),
-          failed: false,
-        );
-        continue;
-      }
-      final channels = await _loadSource(source, urls: urls);
-      if (channels.isNotEmpty) {
-        _sourceChannels[source.id] = channels;
-        _sourceStatuses[source.id] = (
-          lastSuccess: DateTime.now(),
-          failed: false,
-        );
-      } else {
-        final lastSuccess = _sourceStatuses[source.id]?.lastSuccess;
-        _sourceStatuses[source.id] = (lastSuccess: lastSuccess, failed: true);
-        if (!bundled && _sourceChannels[source.id]?.isNotEmpty != true) {
-          final fallback = await _loadAsset('playlists/${source.id}.m3u');
-          final parsed = _parsePlaylist(fallback, source);
-          if (parsed.isNotEmpty) _sourceChannels[source.id] = parsed;
+    final queue = sortedSources.where((s) => s.enabled).iterator;
+    Future<void> worker() async {
+      while (queue.moveNext()) {
+        final source = queue.current;
+        final now = DateTime.now();
+        if (automatic && !needsRefresh([source], now)) continue;
+        _attempts[source.id] = now;
+        onProgress?.call(L10n.t.loadingPlaylist(source.name));
+        final bundled = _isBundled(source);
+        final urls = bundled
+            ? source.urls.where((url) => !_isAsset(url))
+            : source.urls;
+        if (urls.isEmpty && bundled) {
+          _sourceStatuses[source.id] = (
+            lastSuccess: DateTime.now(),
+            failed: false,
+          );
+          continue;
+        }
+        final channels = await _loadSource(source, urls: urls);
+        if (channels.isNotEmpty) {
+          _sourceChannels[source.id] = channels;
+          _sourceStatuses[source.id] = (
+            lastSuccess: DateTime.now(),
+            failed: false,
+          );
+        } else {
+          final lastSuccess = _sourceStatuses[source.id]?.lastSuccess;
+          _sourceStatuses[source.id] = (lastSuccess: lastSuccess, failed: true);
+          if (!bundled && _sourceChannels[source.id]?.isNotEmpty != true) {
+            final fallback = await _loadAsset('playlists/${source.id}.m3u');
+            final parsed = _parsePlaylist(fallback, source);
+            if (parsed.isNotEmpty) _sourceChannels[source.id] = parsed;
+          }
         }
       }
     }
 
+    await Future.wait([worker(), worker()]);
     try {
       final dir = await _getCacheDirectory();
       await dir.create(recursive: true);
@@ -320,7 +364,11 @@ class PlaylistRepository {
             if (_sourceChannels.containsKey(source.id) ||
                 _sourceStatuses.containsKey(source.id))
               source.id: {
-                if (_isBundled(source)) 'onlineOnly': true,
+                if (_isBundled(source)) ...{
+                  'onlineOnly': true,
+                  'catalogVersion': 2,
+                },
+                'attempt': _attempts[source.id]?.toIso8601String(),
                 'lastSuccess': _sourceStatuses[source.id]?.lastSuccess
                     ?.toIso8601String(),
                 'failed': _sourceStatuses[source.id]?.failed ?? false,
@@ -372,12 +420,9 @@ class PlaylistRepository {
                   throw const FormatException('Playlist download is too large');
                 }
               }
-              final body = decodePlaylistBytes(builder.toBytes());
-              bytes = utf8.encode(
-                source.builtIn && url.startsWith('https://')
-                    ? PublicTv.catalog(source.id, body)
-                    : body,
-              );
+              final parsed = await _parseOnline(builder.toBytes(), source, url);
+              if (parsed.isNotEmpty) return parsed;
+              continue;
             } else {
               // Тело ошибки не читаем, но соединение не держим открытым.
               await response.stream.listen(null).cancel();
@@ -413,6 +458,7 @@ class PlaylistRepository {
 
     final bundled =
         _bundledChannels[source.id] ?? const <ParsedSourceChannel>[];
+    if (updates.isEmpty) return bundled;
     final merged = <String, ParsedSourceChannel>{
       for (final channel in bundled) endpoint(channel): channel,
     };
@@ -454,6 +500,19 @@ class PlaylistRepository {
     }
     return merged.values.toList();
   }
+
+  static Future<List<ParsedSourceChannel>> _parseOnline(
+    Uint8List bytes,
+    SourceConfig source,
+    String url,
+  ) => Isolate.run(() {
+    final body = decodePlaylistBytes(bytes);
+    final text = source.builtIn && url.startsWith('https://')
+        ? PublicTv.catalog(source.id, body)
+        : body;
+    if (!text.trimLeft().startsWith('#EXTM3U')) return <ParsedSourceChannel>[];
+    return M3uParser.parse(text, source);
+  });
 
   static List<ParsedSourceChannel> _parsePlaylist(
     List<int>? bytes,

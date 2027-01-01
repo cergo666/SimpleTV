@@ -164,11 +164,11 @@ class SettingsRepository {
       : _prefs?.remove('aspect_ratio');
 
   String? getPreferredVariant(String channelKey) {
-    return _prefs?.getString('pref_src_$channelKey');
+    return _prefs?.getString('preferred_v2_$channelKey');
   }
 
   void setPreferredVariant(String channelKey, String url) {
-    _prefs?.setString('pref_src_$channelKey', url);
+    _prefs?.setString('preferred_v2_$channelKey', url);
   }
 
   ArrangerOptions get arrangerOptions => ArrangerOptions(

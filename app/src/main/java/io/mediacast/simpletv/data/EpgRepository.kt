@@ -6,7 +6,7 @@ import android.os.SystemClock
 import android.util.Xml
 import androidx.core.database.sqlite.transaction
 import io.mediacast.simpletv.R
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
@@ -14,6 +14,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Телепрограмма XMLTV. Как в SimpleTV: несколько источников, ETag/Last-Modified
@@ -21,6 +22,19 @@ import java.util.concurrent.ConcurrentHashMap
  * очистка старых записей (clearDays=7).
  */
 class EpgRepository(private val context: Context, private val settings: Settings) : EpgManager {
+
+    @Volatile private var lastInteraction = -1_000L
+
+    fun onUserInteraction() {
+        lastInteraction = SystemClock.uptimeMillis()
+    }
+
+    // Only the importer waits. Its transaction uses the unpublished database.
+    // Bound the pause so holding a remote button cannot starve the guide.
+    private fun yieldToNavigation() {
+        val remaining = lastInteraction + 400L - SystemClock.uptimeMillis()
+        if (remaining > 0) Thread.sleep(minOf(remaining, 100L))
+    }
 
     private val dbFile = File(context.filesDir, "epg.db")
     private val cacheDir = File(context.filesDir, "epg_cache").apply { mkdirs() }
@@ -37,8 +51,10 @@ class EpgRepository(private val context: Context, private val settings: Settings
     // ConcurrentHashMap.newKeySet() requires API 24, so keep a set view of a map instead.
     private val noMatch: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
-    init {
-        open()
+    fun restore() = synchronized(dbLock) {
+        if (db == null) {
+            runCatching { open() }.onFailure { settings.epgStatus = it.message.orEmpty() }
+        }
     }
 
     private fun open() {
@@ -52,28 +68,33 @@ class EpgRepository(private val context: Context, private val settings: Settings
         val l = HashMap<String, String>()
         val i = HashMap<String, String>()
         val st = HashSet<String>()
-        d.rawQuery("SELECT k, id FROM names ORDER BY rowid", null).use { c ->
-            while (c.moveToNext()) {
-                val k = c.getString(0); val id = c.getString(1)
-                if (!n.containsKey(k)) n[k] = id
+        try {
+            d.rawQuery("SELECT k, id FROM names ORDER BY rowid", null).use { c ->
+                while (c.moveToNext()) {
+                    val k = c.getString(0); val id = c.getString(1)
+                    if (!n.containsKey(k)) n[k] = id
+                }
             }
-        }
-        d.rawQuery("SELECT k, id FROM loose ORDER BY rowid", null).use { c ->
-            while (c.moveToNext()) {
-                val k = c.getString(0)
-                if (!l.containsKey(k)) l[k] = c.getString(1)
+            d.rawQuery("SELECT k, id FROM loose ORDER BY rowid", null).use { c ->
+                while (c.moveToNext()) {
+                    val k = c.getString(0)
+                    if (!l.containsKey(k)) l[k] = c.getString(1)
+                }
             }
-        }
-        d.rawQuery("SELECT id, raw, icon, has FROM ch", null).use { c ->
-            while (c.moveToNext()) {
-                if (c.getInt(3) == 1) st += c.getString(0)
-                val raw = c.getString(1)
-                if (!i.containsKey(raw)) i[raw] = c.getString(0)
-                c.getString(2)?.let { icons[c.getString(0)] = it }
+            d.rawQuery("SELECT id, raw, icon, has FROM ch", null).use { c ->
+                while (c.moveToNext()) {
+                    if (c.getInt(3) == 1) st += c.getString(0)
+                    val raw = c.getString(1)
+                    if (!i.containsKey(raw)) i[raw] = c.getString(0)
+                    c.getString(2)?.let { icons[c.getString(0)] = it }
+                }
             }
+            names = n; loose = l; ids = i; stored = st
+            db = d
+        } catch (e: Exception) {
+            d.close()
+            throw e
         }
-        names = n; loose = l; ids = i; stored = st
-        db = d
     }
 
     override val isEmpty: Boolean get() = db == null
@@ -81,6 +102,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
     // ------------------------------------------------------------------ сопоставление каналов
 
     override fun epgIdFor(ch: Channel): String? {
+        if (db == null) return null
         resolved[ch.key]?.let { return it }
         if (ch.key in noMatch) return null
         val id = ch.tvgId?.let { ids[it] }
@@ -138,7 +160,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
     // ------------------------------------------------------------------ обновление
 
     /** @return true, если база перестроена. */
-    override suspend fun update(force: Boolean, channels: List<Channel>, progress: EpgManager.Progress): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun update(force: Boolean, channels: List<Channel>, progress: EpgManager.Progress): Boolean = withContext(importer) {
         val sources = settings.epgSources.filter { it.enabled && it.url.isNotBlank() }
         if (sources.isEmpty()) {
             settings.epgStatus = context.getString(R.string.epg_no_sources)
@@ -195,6 +217,22 @@ class EpgRepository(private val context: Context, private val settings: Settings
                                         }
                                     }
                                 }
+                                // For one source, validate while importing into the temporary DB.
+                                // A malformed document never replaces the live DB or validators.
+                                if (sources.size == 1) {
+                                    val count = rebuild(listOf(src to tmp), channels, progress)
+                                    if (tmp.renameTo(file)) {
+                                        settings.setEpgCache(src.id, resp.etag, resp.lastModified)
+                                    } else {
+                                        // The live DB is already committed. Never validate the old file as new.
+                                        file.delete()
+                                        settings.setEpgCache(src.id, null, null)
+                                    }
+                                    settings.appliedEpgSources = sourceKey
+                                    settings.lastEpgUpdate = System.currentTimeMillis()
+                                    settings.epgStatus = context.epgSourceLabel(src) + context.getString(R.string.epg_count_prefix) + count
+                                    return@withContext true
+                                }
                                 validateXmltv(tmp)
                                 if (!tmp.renameTo(file)) {
                                     throw java.io.IOException(context.getString(R.string.epg_error_status, src.name))
@@ -209,6 +247,10 @@ class EpgRepository(private val context: Context, private val settings: Settings
                         else -> throw IllegalStateException("HTTP ${resp.code}")
                     }
                 }
+            }
+            if (sources.size == 1 && r.isFailure && db != null && sourceKey == settings.appliedEpgSources) {
+                settings.epgStatus = context.getString(R.string.epg_error_status, r.exceptionOrNull()?.message ?: "")
+                return@withContext false
             }
             status.append(context.epgSourceLabel(src)).append(": ").append(r.getOrElse { context.getString(R.string.epg_error_status, it.message ?: "") }).append("; ")
             if (file.exists()) files += src to file
@@ -262,7 +304,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
     override fun needsRelink(channels: List<Channel>): Boolean =
         db != null && channels.any { ch -> epgIdFor(ch)?.let { it !in stored } == true }
 
-    override suspend fun relink(channels: List<Channel>, progress: EpgManager.Progress): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun relink(channels: List<Channel>, progress: EpgManager.Progress): Boolean = withContext(importer) {
         val files = settings.epgSources.filter { it.enabled }.mapNotNull { src ->
             File(cacheDir, "${src.id}.bin").takeIf { it.exists() }?.let { src to it }
         }
@@ -313,9 +355,14 @@ class EpgRepository(private val context: Context, private val settings: Settings
                     p.setInput(input, null)
                     var ev = p.nextTag()
                     require(ev == XmlPullParser.START_TAG && p.name == "tv") { "Expected an XMLTV document" }
+                    var records = 0
+                    var closedRoot = false
+                    var validProgramme = false
                     var n = 0
                     while (ev != XmlPullParser.END_DOCUMENT) {
-                        if (ev == XmlPullParser.START_TAG) when (p.name) {
+                        if (ev == XmlPullParser.END_TAG && p.depth == 1 && p.name == "tv") closedRoot = true
+                        if (ev == XmlPullParser.START_TAG && p.depth == 2 && ++records % 128 == 0) yieldToNavigation()
+                        if (ev == XmlPullParser.START_TAG && p.depth == 2) when (p.name) {
                             "channel" -> {
                                 val rawId = p.getAttributeValue(null, "id") ?: ""
                                 val id = "${src.id}:$rawId"
@@ -340,10 +387,20 @@ class EpgRepository(private val context: Context, private val settings: Settings
                                 }
                             }
                             "programme" -> if (filter && "${src.id}:${p.getAttributeValue(null, "channel")}" !in matched) {
+                                if (!validProgramme) {
+                                    val start = parseTime(p.getAttributeValue(null, "start"))
+                                    validProgramme = start > 0 && parseTime(p.getAttributeValue(null, "stop")) > start
+                                }
                                 skip(p)
                             } else {
                                 val s = parseTime(p.getAttributeValue(null, "start"))
                                 val e = parseTime(p.getAttributeValue(null, "stop"))
+                                if (s > 0 && e > s) validProgramme = true
+                                if (s <= 0 || e <= s || e < minStop || s > maxStart) {
+                                    skip(p)
+                                    ev = p.next()
+                                    continue
+                                }
                                 val ch = p.getAttributeValue(null, "channel")
                                 var title: String? = null
                                 var desc: String? = null
@@ -356,7 +413,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
                                         "category" -> if (cat == null) cat = text(p)
                                     }
                                 }
-                                if (ch != null && s > 0 && e > s && e >= minStop && s <= maxStart) {
+                                if (ch != null) {
                                     insPr.bindString(1, "${src.id}:$ch"); insPr.bindLong(2, s); insPr.bindLong(3, e)
                                     insPr.bindString(4, title ?: "")
                                     desc?.let { insPr.bindString(5, it.take(600)) } ?: insPr.bindNull(5)
@@ -369,6 +426,7 @@ class EpgRepository(private val context: Context, private val settings: Settings
                         }
                         ev = p.next()
                     }
+                    require(closedRoot && validProgramme) { "Incomplete or empty XMLTV document" }
                 }
             }
             total += sourceCount
@@ -381,7 +439,6 @@ class EpgRepository(private val context: Context, private val settings: Settings
         check(parsedSources > 0) { "No XMLTV source could be parsed" }
         progress.report(context.getString(R.string.epg_indexing))
         d.execSQL("CREATE INDEX pr_idx ON pr (ch, s)")
-        d.execSQL("CREATE INDEX names_idx ON names (k)")
         d.close()
         synchronized(dbLock) {
             db?.close(); db = null
@@ -454,6 +511,14 @@ class EpgRepository(private val context: Context, private val settings: Settings
     }
 
     companion object {
+        // Keep XML parsing and indexing below decoder and UI thread priority.
+        private val importer = Executors.newSingleThreadExecutor { work ->
+            Thread({
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                work.run()
+            }, "xmltv-import").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+
         /** Враждебный сервер не должен забить хранилище и затянуть обновление. */
         private const val MAX_EPG_DOWNLOAD_BYTES = 64L shl 20
         private const val MAX_EPG_EXPANDED_BYTES = 512L shl 20

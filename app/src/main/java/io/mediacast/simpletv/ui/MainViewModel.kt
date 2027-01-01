@@ -184,12 +184,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /** Пересчитать список после смены фильтров в настройках. */
-    fun reapplyFilters() = applyChannels(raw)
+    fun reapplyFilters() { viewModelScope.launch { plsMutex.withLock { applyChannels(raw) } } }
 
     init {
-        ImageLoader.cacheDir = File(app.cacheDir, "logos").apply { mkdirs() }
-        // Каталог логотипов не должен отменять весь стартап: без него работают EPG-логотипы.
-        runCatching { ImageLoader.loadCatalog(app.assets) }
         controller.onMessage = { show(it) }
         controller.onStreamSuccess = { ch, index ->
             val v = ch.variants.getOrNull(index)
@@ -198,18 +195,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                settings.resetLegacyVariants(app)
+                ImageLoader.cacheDir = File(app.cacheDir, "logos").apply { mkdirs() }
+                runCatching { ImageLoader.loadCatalog(app.assets) }
+            }
             raw = runCatching { playlists.loadMerged() }
                 .getOrElse { e ->
                     show(text(R.string.error_refresh, e.message ?: ""))
                     emptyList()
                 }
-            val list = arrange(raw)
+            val list = withContext(Dispatchers.Default) { arrange(raw) }
             _channels.value = list
             zapList = list
             _loaded.value = true
             val last = settings.lastChannel?.let { k -> list.find { it.key == k } } ?: list.firstOrNull()
             last?.let { play(it) }
-            startStreamProber()
+            epgMutex.withLock {
+                withContext(Dispatchers.IO) { epg.restore() }
+                if (!epg.isEmpty) bumpEpgVersion()
+            }
+            delay(3_000)
             autoUpdate()
             delay(3_000)
             checkForUpdates(manual = false)
@@ -223,53 +229,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var proberJob: Job? = null
+    private fun epgDue(): Boolean =
+        System.currentTimeMillis() - settings.store.getLong("epgAttempt", 0L) !in 0L until 3_600_000L &&
+            settings.epgSources.any { it.enabled && it.url.isNotBlank() } &&
+            (epg.isEmpty || System.currentTimeMillis() - settings.lastEpgUpdate >= settings.epgIntervalDays * 86_400_000L)
 
-    private fun startStreamProber() {
-        proberJob?.cancel()
-        proberJob = viewModelScope.launch(Dispatchers.IO) {
-            val toProbe = raw
-            if (toProbe.isEmpty()) return@launch
-            StreamChecker.probeChannels(toProbe, settings.globalUserAgent)
-            withContext(Dispatchers.Main) {
-                reapplyFilters()
-            }
+    private suspend fun autoUpdate() {
+        if (!plsMutex.isLocked && withContext(Dispatchers.IO) { playlists.needsBundledUpdate() }) {
+            refreshPlaylists(automatic = true)
+        } else if (_channels.value.isNotEmpty() && !epgMutex.isLocked && epgDue()) {
+            refreshEpg(force = false)
         }
-    }
-
-    private fun autoUpdate() {
-        val now = System.currentTimeMillis()
-        val day = 86_400_000L
-        if (!playlists.hasData() || playlists.needsBundledUpdate() ||
-            now - settings.lastPlaylistUpdate > settings.playlistIntervalDays * day
-        ) refreshPlaylists()
-        // EPG — после плейлиста: в базу попадает программа только каналов плейлиста
-        if (playlists.hasData() && (epg.isEmpty || now - settings.lastEpgUpdate > settings.epgIntervalDays * day)) refreshEpg(force = false)
     }
 
     fun show(text: String) { _toast.value = Toast(text) }
 
     // ------------------------------------------------------------ обновления
 
-    fun refreshPlaylists() {
+    fun refreshPlaylists() = refreshPlaylists(automatic = false)
+
+    private fun refreshPlaylists(automatic: Boolean) {
         viewModelScope.launch {
             plsMutex.withLock {
                 _playlistBusy.value = text(R.string.playlist_busy_refresh)
                 val list = runCatching {
-                    playlists.refreshAll({ msg -> _playlistBusy.value = msg }) { partial -> withContext(Dispatchers.Main) { applyChannels(partial) } }
+                    playlists.refreshAll(automatic) { msg -> _playlistBusy.value = msg }
                 }.getOrElse { e -> show(text(R.string.error_refresh, e.message ?: "")); null }
                 if (list != null) {
                     applyChannels(list)
-                    startStreamProber()
-                    show(plurals(R.plurals.playlists_updated, list.size, list.size))
+                    if (!automatic) show(plurals(R.plurals.playlists_updated, list.size, list.size))
                 }
                 _playlistBusy.value = null
-                if (list != null) {
+                if (list != null && _channels.value.isNotEmpty()) {
                     // EPG-операции идут под своим мьютексом: пользователь может
                     // нажать «обновить телепрограмму» одновременно с плейлистом.
                     epgMutex.withLock {
-                        if (epg.isEmpty) refreshEpgLocked(force = false)
-                        else if (withContext(Dispatchers.IO) { epg.needsRelink(list) }) relinkEpgLocked()
+                        if (epgDue()) refreshEpgLocked(force = false)
+                        if (withContext(Dispatchers.IO) { epg.needsRelink(_channels.value) }) relinkEpgLocked()
                     }
                 }
             }
@@ -281,10 +277,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _epgBusy.value = text(R.string.epg_checking)
         val changed = runCatching { epg.update(force, _channels.value) { msg -> _epgBusy.value = msg } }
             .getOrElse { e -> show(text(R.string.error_epg, e.message ?: "")); false }
-        if (changed) {
-            bumpEpgVersion()
-            show(settings.epgStatus)
-        } else if (force) show(settings.epgStatus)
+        settings.store.putLong("epgAttempt", System.currentTimeMillis())
+        if (changed) bumpEpgVersion()
+        if (force) show(settings.epgStatus)
         _epgBusy.value = null
     }
 
@@ -321,9 +316,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun applyChannels(source: List<Channel>) {
+    private suspend fun applyChannels(source: List<Channel>) {
         raw = source
-        val list = arrange(source)
+        val list = withContext(Dispatchers.Default) { arrange(source) }
         _channels.value = list
         zapList = list
         val cur = controller.state.value.channel

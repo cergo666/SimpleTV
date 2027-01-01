@@ -8,6 +8,7 @@ import 'package:simpletv/data/repositories/settings_repository.dart';
 import 'package:simpletv/data/models/settings_model.dart';
 import 'package:simpletv/data/repositories/playlist_repository.dart';
 import 'package:simpletv/data/services/channel_arranger.dart';
+import 'package:simpletv/data/services/stream_resolver.dart';
 
 class _RealHttp extends HttpOverrides {}
 
@@ -20,6 +21,19 @@ void main() {
     cacheDirectory = await Directory.systemTemp.createTemp('simpletv-cache-');
     addTearDown(() => cacheDirectory.delete(recursive: true));
   });
+
+  test(
+    'Old source choices reset once and subsequent choices survive',
+    () async {
+      SharedPreferences.setMockInitialValues({'pref_src_key': 'old'});
+      final settings = SettingsRepository();
+      await settings.init();
+      expect(settings.getPreferredVariant('key'), isNull);
+      settings.setPreferredVariant('key', 'new');
+      await settings.init();
+      expect(settings.getPreferredVariant('key'), 'new');
+    },
+  );
 
   test(
     'Migration drops retired built-ins and preserves custom playlists',
@@ -85,6 +99,8 @@ void main() {
       const ArrangerOptions(standardOrder: true, preferMaxQuality: true),
     );
 
+    expect(repo.needsRefresh(sources, DateTime.utc(2027, 1, 2)), isFalse);
+    expect(repo.needsRefresh(sources, DateTime.utc(2027, 1, 8)), isTrue);
     expect(channels, isNotEmpty);
     expect(channels.length, greaterThan(300));
 
@@ -94,8 +110,12 @@ void main() {
     final first = channels[0].variants;
     expect(channels[5].name, 'Россия К HD');
     expect(channels[5].key, 'россия к');
-    expect(channels[5].variants.single.sourceName, 'Beeline');
-    expect(first.take(3).map((variant) => variant.sourceName), [
+    expect(channels[5].variants.map((v) => v.sourceName), [
+      'Beeline',
+      'Wink TV',
+    ]);
+    expect(first.take(4).map((variant) => variant.sourceName), [
+      'Beeline',
       'Beeline',
       'Wink TV (OTT)',
       'Wink TV',
@@ -252,9 +272,14 @@ https://example.invalid/online.mpd
         const ArrangerOptions(),
       );
       expect(channels[5].name, 'Россия К HD');
-      expect(channels[5].variants.first.url, contains('channel495.isml'));
+      final first = channels[5].variants.first;
+      expect(
+        StreamResolver.resolve(first.url, first.kind).url,
+        contains('channel495.isml'),
+      );
       expect(channels[5].variants.map((variant) => variant.sourceName), [
         'Beeline',
+        'Wink TV',
         'Витрина ТВ',
       ]);
     },

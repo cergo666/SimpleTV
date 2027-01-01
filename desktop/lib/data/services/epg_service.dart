@@ -27,6 +27,15 @@ class EpgService {
   int _revision = 0;
   int get revision => _revision;
   Future<void>? _refresh;
+  String? _loadedFor;
+
+  static String _signature(
+    List<EpgSourceConfig> sources,
+    List<Channel> channels,
+  ) => jsonEncode([
+    for (final s in sources.where((s) => s.enabled)) s.url,
+    for (final c in channels) [c.key, c.epgId, c.name],
+  ]);
 
   Programme? getCurrentProgramme(Channel? channel) {
     final schedule = getSchedule(channel);
@@ -95,6 +104,9 @@ class EpgService {
       final merged = await _mergeOffThread(indexes, channels);
       if (_index == null) {
         _index = merged;
+        if (indexes.length == sources.where((s) => s.enabled).length) {
+          _loadedFor = _signature(sources, channels);
+        }
         _revision++;
       }
     }
@@ -215,6 +227,23 @@ class EpgService {
   ) async {
     if (channels.isEmpty) return;
     final dir = cacheDirectory;
+    final enabled = sources.where((s) => s.enabled).toList();
+    final signature = _signature(sources, channels);
+    if (dir != null &&
+        maxAge != null &&
+        _loadedFor == signature &&
+        _index != null) {
+      var fresh = true;
+      for (final source in enabled) {
+        final stat = await _snapshot(dir, source).stat();
+        if (stat.type != FileSystemEntityType.file ||
+            DateTime.now().difference(stat.modified) >= maxAge) {
+          fresh = false;
+          break;
+        }
+      }
+      if (fresh) return;
+    }
     final indexes = <_EpgIndex>[];
     var refreshed = false;
     for (final source in sources.where((source) => source.enabled)) {
@@ -248,6 +277,7 @@ class EpgService {
     }
     if (indexes.isNotEmpty) {
       _index = await _mergeOffThread(indexes, channels);
+      _loadedFor = indexes.length == enabled.length ? signature : null;
       _revision++;
       if (refreshed) onProgress?.call(L10n.t.guideUpdated);
     } else if (sources.any((source) => source.enabled)) {

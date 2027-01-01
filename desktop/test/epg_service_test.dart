@@ -106,6 +106,11 @@ void main() {
 
     final restarted = EpgService(cacheDirectory: cache);
     await restarted.restore(sources, [channel]);
+    final revision = restarted.revision;
+    await restarted.updateEpg(sources, [
+      channel,
+    ], maxAge: const Duration(days: 1));
+    expect(restarted.revision, revision);
     expect(restarted.getSchedule(channel).map((p) => p.title), [
       'Основная',
       'Дополнение',

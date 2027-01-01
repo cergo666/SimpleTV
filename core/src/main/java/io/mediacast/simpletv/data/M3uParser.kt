@@ -6,6 +6,7 @@ package io.mediacast.simpletv.data
  * Kodi-заголовки после «|», опции SimpleTV «$OPT:…» в адресе.
  */
 object M3uParser {
+    private val spaces = Regex("\\s+")
     private val attrRegex = Regex("""([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)"""")
 
     data class Result(
@@ -155,7 +156,7 @@ object M3uParser {
                 clearKey = resolved.clearKey,
                 catchup = catchup,
             )
-        val cleanName = name.replace(Regex("\\s+"), " ").trim()
+        val cleanName = name.replace(spaces, " ").trim()
         val logo = a["tvg-logo"]?.ifBlank { null } ?: LogoProvider.findLogo(cleanName)
         return SourceChannel(
             name = cleanName,

@@ -135,7 +135,6 @@ fun StvRoot(
     val loaded by vm.loaded.collectAsState()
     val playback by vm.controller.state.collectAsState()
     val plsBusy by vm.playlistBusy.collectAsState()
-    val epgBusy by vm.epgBusy.collectAsState()
     val toast by vm.toast.collectAsState()
     val update by vm.update.collectAsState()
     val updateBusy by vm.updateBusy.collectAsState()
@@ -603,7 +602,9 @@ fun StvRoot(
             ) { Text(number, color = C.Text, fontSize = AppType.hero, fontWeight = FontWeight.Bold) }
         }
 
-        val busy = plsBusy ?: epgBusy
+        // Settings shows live progress. Keep playback free of continuous
+        // spinner redraws while background refreshes are running.
+        val busy = if (playback.channel == null) plsBusy ?: vm.epgBusy.collectAsState().value else null
         if (busy != null && overlay == Overlay.NONE) {
             Row(
                 Modifier

@@ -356,7 +356,6 @@ class PlayerViewModel extends ChangeNotifier {
     if (settings.showHomeAtStartup) setOverlay(OverlayType.home);
     _favorites = settings.favorites;
     _recent = settings.recentChannels;
-    // 1. Мгновенно загружаем кэшированные каналы (<5 мс!)
     final cached = await playlistRepo.loadCached(
       settings.sources,
       settings.arrangerOptions,
@@ -382,12 +381,15 @@ class PlayerViewModel extends ChangeNotifier {
     }
 
     // 2. В фоне обновляем/загружаем актуальные плейлисты
-    await _loadPlaylists(cached.isEmpty);
+    if (cached.isEmpty ||
+        playlistRepo.needsRefresh(settings.sources, DateTime.now())) {
+      await _loadPlaylists(cached.isEmpty, automatic: true);
+    }
     if (_disposed) return;
     _epgRefreshTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       unawaited(refreshEpg(showProgress: false, force: false));
     });
-    unawaited(refreshEpg(force: false));
+    unawaited(refreshEpg(showProgress: false, force: false));
     unawaited(
       Future<void>.delayed(const Duration(seconds: 3), () => checkForUpdates()),
     );
@@ -402,21 +404,22 @@ class PlayerViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadPlaylists(bool playFirstWhenDone) async {
+  Future<void> _loadPlaylists(
+    bool playFirstWhenDone, {
+    bool automatic = false,
+  }) async {
     if (_disposed) return;
     // refreshAll уже коалесирует параллельные вызовы в один _refresh,
     // поэтому вместо тихого return ждём общий результат.
-    await playlistRepo.refreshAll(
+    final channels = await playlistRepo.refreshAll(
       settings.sources,
       settings.arrangerOptions,
-      onProgress: (msg) {
-        if (!_disposed) showToast(msg);
-      },
-    );
-    if (_disposed) return;
-    final channels = await playlistRepo.loadCached(
-      settings.sources,
-      settings.arrangerOptions,
+      automatic: automatic,
+      onProgress: automatic
+          ? null
+          : (msg) {
+              if (!_disposed) showToast(msg);
+            },
     );
     if (_disposed) return;
     _channels = channels;
@@ -431,7 +434,7 @@ class PlayerViewModel extends ChangeNotifier {
         play(target, immediate: true);
       }
 
-      // Restart the background scan for the refreshed channel list.
+      if (automatic) return;
       streamChecker.cancelProbe();
       streamChecker.probeAll(
         _channels,
@@ -455,6 +458,7 @@ class PlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> refreshEpg({bool showProgress = true, bool force = true}) async {
+    final before = epgService.revision;
     await epgService.updateEpg(
       settings.epgSources,
       _channels,
@@ -465,7 +469,7 @@ class PlayerViewModel extends ChangeNotifier {
             }
           : null,
     );
-    if (!_disposed) notifyListeners();
+    if (!_disposed && before != epgService.revision) notifyListeners();
   }
 
   void play(

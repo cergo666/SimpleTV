@@ -22,6 +22,15 @@ class SharedPreferencesStore(private val p: SharedPreferences) : SettingsStore {
 }
 
 class AndroidSettings(context: Context) : Settings(SharedPreferencesStore(context.getSharedPreferences("stv", Context.MODE_PRIVATE))) {
+    fun resetLegacyVariants(context: Context) {
+        val prefs = context.getSharedPreferences("stv", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("variantsReset145", false)) return
+        prefs.edit {
+            prefs.all.keys.filter { it.startsWith("pv_") }.forEach { remove(it) }
+            putBoolean("variantsReset145", true)
+        }
+    }
+
     /** Режим интерфейса: auto, tv, phone. */
     var uiMode: String
         get() = store.getString("uiMode", "auto") ?: "auto"

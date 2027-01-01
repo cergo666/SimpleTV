@@ -32,15 +32,30 @@ open class PlaylistRepository(
 
     private fun onlineUrls(source: SourceConfig) = source.urls.filterNot { it.startsWith("asset://") }
 
-    private fun onlineCacheId(source: SourceConfig) = "${source.id}.online"
+    private fun onlineCacheId(source: SourceConfig) = "${source.id}.online-v2"
 
-    fun needsBundledUpdate(): Boolean =
-        settings.sources.any {
-            it.enabled &&
-                isBundled(it) &&
-                onlineUrls(it).isNotEmpty() &&
-                !File(dir, "${onlineCacheId(it)}.json").exists()
-        }
+    // UTC publication date of the bundled snapshots. Older installs still
+    // refresh immediately when the packaged links have aged past the interval.
+    private val bundledAt = 1_798_761_600_000L // 2027-01-01
+
+    private fun due(
+        src: SourceConfig,
+        now: Long,
+    ): Boolean {
+        if (!src.enabled) return false
+        val builtIn = isBundled(src)
+        if (builtIn && onlineUrls(src).isEmpty()) return false
+        val id = if (builtIn) onlineCacheId(src) else src.id
+        val lastAttempt = settings.store.getLong("attempt_$id", 0L)
+        val retryDelay = if (builtIn && bundled.containsKey(src)) 86_400_000L else 3_600_000L
+        if (now - lastAttempt in 0L until retryDelay) return false
+        val fileTime = File(dir, "$id.json").lastModified()
+        val packaged = if (builtIn && bundled.containsKey(src)) bundledAt else 0L
+        val last = maxOf(fileTime, packaged)
+        return last == 0L || now - last >= settings.playlistIntervalDays * 86_400_000L
+    }
+
+    fun needsBundledUpdate(now: Long = System.currentTimeMillis()): Boolean = settings.sources.any { due(it, now) }
 
     fun interface Progress {
         fun report(text: String)
@@ -48,26 +63,36 @@ open class PlaylistRepository(
 
     /** Обновить все включённые источники (кнопка «Обновить плейлист»). */
     suspend fun refreshAll(
+        automatic: Boolean = false,
         progress: Progress,
-        onPartial: suspend (List<Channel>) -> Unit = {},
     ): List<Channel> =
         withContext(Dispatchers.IO) {
-            val report = StringBuilder()
-            for (src in settings.sources.filter { it.enabled }) {
-                progress.report(Messages[Messages.Key.PLAYLIST_LOADING, src.name])
-                val r = runCatching { refreshSource(src, progress) }
-                r
-                    .onSuccess { list ->
-                        onPartial(loadMerged())
-                        report.append("${src.name}: ${list.size}; ")
-                        progress.report(Messages[Messages.Key.PLAYLIST_CHANNELS, src.name, list.size])
-                    }.onFailure { e ->
-                        report.append("${src.name}: ${Messages[Messages.Key.PLAYLIST_STATUS_ERROR]} (${e.message}); ")
-                        progress.report(Messages[Messages.Key.PLAYLIST_ERROR, src.name, e.message ?: ""])
-                    }
-            }
+            val slots = Semaphore(2)
+            val now = System.currentTimeMillis()
+            val enabled = settings.sources.filter { it.enabled && (!automatic || due(it, now)) }
+            val reports =
+                enabled
+                    .map { src ->
+                        async {
+                            slots.withPermit {
+                                val id = if (isBundled(src)) onlineCacheId(src) else src.id
+                                settings.store.putLong("attempt_$id", now)
+                                progress.report(Messages[Messages.Key.PLAYLIST_LOADING, src.name])
+                                try {
+                                    val list = refreshSource(src, progress)
+                                    progress.report(Messages[Messages.Key.PLAYLIST_CHANNELS, src.name, list.size])
+                                    "${src.name}: ${list.size}"
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    progress.report(Messages[Messages.Key.PLAYLIST_ERROR, src.name, e.message ?: ""])
+                                    "${src.name}: ${Messages[Messages.Key.PLAYLIST_STATUS_ERROR]} (${e.message})"
+                                }
+                            }
+                        }
+                    }.awaitAll()
             settings.lastPlaylistUpdate = System.currentTimeMillis()
-            settings.playlistStatus = report.toString().trimEnd(' ', ';')
+            settings.playlistStatus = reports.joinToString("; ")
             loadMerged()
         }
 

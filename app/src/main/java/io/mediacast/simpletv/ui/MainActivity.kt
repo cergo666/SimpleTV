@@ -156,6 +156,11 @@ class MainActivity : ComponentActivity() {
         enforceReleaseDebuggerPolicy()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        vm.epg.onUserInteraction()
+    }
+
     @SuppressLint("RestrictedApi") // dispatchKeyEvent is a public Activity API despite the androidx core restriction marker.
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {

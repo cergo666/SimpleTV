@@ -78,7 +78,7 @@ object ChannelArranger {
 
     fun isHd(name: String): Boolean {
         val k = Text.channelKey(name)
-        return isUhd(name) || hdRegex.containsMatchIn(k)
+        return uhdRegex.containsMatchIn(k) || hdRegex.containsMatchIn(k)
     }
 
     private val uhdRegex = Regex("""\b(4k|uhd|2160p?|8k)\b""")
@@ -199,10 +199,9 @@ object ChannelArranger {
         val extra = HashMap<String, List<StreamVariant>>()
         for ((_, group) in byLoose) {
             if (group.size < 2) continue
-            val hd = group.filter { isHd(it.name) }
+            val (hd, sd) = group.partition { isHd(it.name) }
             if (hd.isEmpty()) continue
             val best = hd.firstOrNull { !isUhd(it.name) } ?: hd.first()
-            val sd = group.filter { !isHd(it.name) }
             if (sd.isEmpty()) continue
             sd.forEach { absorbed += it.key }
             extra[best.key] = sd.flatMap { it.variants }
@@ -220,12 +219,9 @@ object ChannelArranger {
         val slots = arrayOfNulls<Channel>(standard.size)
         val extras = ArrayList<Channel>()
         val rest = ArrayList<Channel>()
-        val candidates =
-            if (preferMaxQuality) {
-                list.sortedByDescending { if (isHd(it.name)) 1 else 0 }
-            } else {
-                list.sortedBy { if (isHd(it.name)) 1 else 0 }
-            }
+        // Stable partition evaluates quality once per channel instead of per comparison.
+        val (preferred, fallback) = list.partition { isHd(it.name) == preferMaxQuality }
+        val candidates = preferred + fallback
         val ranked = HashSet<String>()
         for (ch in candidates) {
             val k = Text.looseKey(ch.name)

@@ -22,6 +22,22 @@ import java.util.concurrent.atomic.AtomicReference
 @Config(sdk = [34])
 class EpgRepositoryTest {
     @Test
+    fun catalogMigrationOnlyResetsOldChoicesOnce() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = AndroidSettings(context)
+        settings.setPreferredVariant("first", "old")
+        settings.setPreferredVariant("second", "old")
+        settings.lastChannel = "first"
+        settings.resetLegacyVariants(context)
+        assertEquals(null, settings.preferredVariant("first"))
+        assertEquals(null, settings.preferredVariant("second"))
+        assertEquals("first", settings.lastChannel)
+        settings.setPreferredVariant("first", "new")
+        settings.resetLegacyVariants(context)
+        assertEquals("new", settings.preferredVariant("first"))
+    }
+
+    @Test
     fun malformedDownloadKeepsScheduleAndValidator() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = AndroidSettings(context)

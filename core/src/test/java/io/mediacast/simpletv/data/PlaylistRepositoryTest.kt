@@ -35,6 +35,9 @@ class PlaylistRepositoryTest {
                 val fixture = source.copy(urls = listOf(source.urls.first(), update.absolutePath))
                 assertTrue(repo.needsBundledUpdate())
                 assertEquals(2, repo.loadMerged().size)
+                val published = 1_798_761_600_000L
+                assertTrue(!repo.needsBundledUpdate(published + 1))
+                assertTrue(repo.needsBundledUpdate(published + 7 * 86_400_000L))
                 repo.refreshOne(fixture) {}
                 val merged = repo.loadMerged()
                 assertEquals(3, merged.size)
