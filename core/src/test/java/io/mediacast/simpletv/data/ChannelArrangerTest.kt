@@ -21,7 +21,34 @@ class ChannelArrangerTest {
         )
 
     @Test
+    fun combinesAliasesAndCyrillicOttWithoutImportingLowQualityVariants() {
+        val options = ChannelArranger.Options(true, true, true)
+        val channels =
+            listOf(
+                testChannel("news", "Новости"),
+                testChannel("match", "Матч ТВ"),
+                testChannel("movie", "Драма").copy(group = "Кино"),
+                testChannel("arena", "Матч! Арена HD").copy(group = "Спорт"),
+                testChannel("hd", "Матч! HD"),
+                testChannel("ott", "Матч! HD (ОТТ)"),
+                testChannel("rus", "Россия 1"),
+                testChannel("rushd", "Россия 1 HD"),
+                testChannel("hockey", "Хоккей").copy(group = "Спортивные"),
+            )
+        val list = ChannelArranger.arrange(channels, options)
+        assertEquals(listOf("rushd", "hd", "arena", "hockey", "movie", "news"), list.map { it.key })
+        assertEquals(listOf("http://live/rushd"), list.first().variants.map { it.url })
+        assertEquals(listOf("Wink (OTT)", "Wink"), list[1].variants.map { it.sourceName })
+        assertEquals((1..6).toList(), list.map { it.number })
+        assertTrue(ChannelArranger.arrange(channels, options.copy(hideSdDuplicates = false)).any { it.key == "rus" })
+        assertTrue(ChannelArranger.arrange(channels, options.copy(mergeOtt = false)).any { it.key == "ott" })
+        assertEquals("news", ChannelArranger.arrange(channels, options.copy(standardOrder = false)).first().key)
+    }
+
+    @Test
     fun detectsTimezonesAndAdultChannels() {
+        assertTrue(ChannelArranger.isUhd("Канал 4К"))
+        assertTrue(ChannelArranger.isHd("Канал FHD"))
         assertTrue(ChannelArranger.isOtherTimezone("Первый канал +4"))
         assertTrue(ChannelArranger.isOtherTimezone("НТВ (Восток)"))
         assertFalse(ChannelArranger.isOtherTimezone("Первый канал HD"))
@@ -66,6 +93,7 @@ class ChannelArrangerTest {
             testChannel("первый канал hd", "Первый канал HD").copy(
                 variants =
                     listOf(
+                        StreamVariant("https://example.test/channel535/manifest.mpd", "beeline", "Beeline"),
                         StreamVariant("https://example.test/tricolor", "tricolor", "Триколор"),
                         StreamVariant("https://example.test/CH_1TVHD/manifest.mpd", "wink", "Wink TV"),
                     ),
@@ -79,7 +107,6 @@ class ChannelArrangerTest {
                 variants =
                     listOf(
                         StreamVariant("https://example.test/CH_1TVSD/variant.m3u8", "wink", "Wink TV"),
-                        StreamVariant("https://example.test/channel535/manifest.mpd", "beeline", "Beeline"),
                     ),
             )
         val arranged =

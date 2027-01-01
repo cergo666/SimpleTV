@@ -50,9 +50,12 @@ class ChannelArranger {
     caseSensitive: false,
   );
 
-  static final _ottRegex = RegExp(r'\b(ott|отт)\b', caseSensitive: false);
+  static final _ottRegex = RegExp(
+    r'(?<![а-яёa-z0-9])(?:ott|отт)(?![а-яёa-z0-9])',
+    caseSensitive: false,
+  );
   static final _ottMarkerRegex = RegExp(
-    r'\s*[(\[]?\s*(ott|отт)\s*[)\]]?',
+    r'\s*[(\[]?\s*(?<![а-яёa-z0-9])(?:ott|отт)(?![а-яёa-z0-9])\s*[)\]]?',
     caseSensitive: false,
   );
 
@@ -74,14 +77,16 @@ class ChannelArranger {
 
   static bool isOtherTimezone(String name) => _tzRegex.hasMatch(name);
 
-  static bool isUhd(String name) {
-    final k = _channelKey(name);
-    return RegExp(r'\b(4k|uhd|2160p?|8k)\b').hasMatch(k);
-  }
+  static final _uhd = RegExp(r'(?:^| )(?:[48] ?[kк]|uhd|2160(?: ?p)?)(?: |$)');
+  static final _hd = RegExp(
+    r'(?:^| )(?:hd|fhd|1080(?: ?p)?|720(?: ?p)?)(?: |$)',
+  );
+
+  static bool isUhd(String name) => _uhd.hasMatch(_channelKey(name));
 
   static bool isHd(String name) {
-    final k = _channelKey(name);
-    return isUhd(name) || RegExp(r'\b(hd|fhd|1080p?|720p?)\b').hasMatch(k);
+    final key = _channelKey(name);
+    return _uhd.hasMatch(key) || _hd.hasMatch(key);
   }
 
   static bool isOtt(String name) => _ottRegex.hasMatch(name);
@@ -132,7 +137,7 @@ class ChannelArranger {
   }
 
   static final _sdPath = RegExp(
-    r'/(?:ch_[^/]*sd|sd)(?:/|$)',
+    r'/(?:ch_[^/]*sd|sd)(?:[_.-]|/|$)',
     caseSensitive: false,
   );
 
@@ -147,12 +152,7 @@ class ChannelArranger {
     if (options.hideTimezones) {
       out = out.where((c) => !isOtherTimezone(c.name)).toList();
     }
-    if (options.mergeOtt) {
-      out = _mergeOtt(out);
-    }
-    if (options.hideSdDuplicates) {
-      out = _hideSd(out);
-    }
+    out = _consolidate(out, options);
     if (options.standardOrder) {
       out = _order(out, options.preferMaxQuality);
     }
@@ -185,116 +185,145 @@ class ChannelArranger {
     }).toList();
   }
 
-  static List<Channel> _mergeOtt(List<Channel> list) {
-    final nonOttByKey = <String, Channel>{};
-    for (final ch in list) {
-      if (!isOtt(ch.name)) {
-        nonOttByKey[_channelKey(ch.name)] = ch;
-      }
-    }
-    if (nonOttByKey.isEmpty) return list;
+  static final _slots = {
+    for (final (index, aliases) in _standard.indexed)
+      for (final name in aliases) name: index,
+  };
+  static const _aliases = {
+    'иллюзион +': 'иллюзион+',
+    'феникс плюс кино': 'феникс+ кино',
+    'настоящее страшное тв': 'настоящее страшное телевидение',
+    'кухня тв': 'кухня',
+    'fashion tv': 'fashiontv',
+    'food time': 'foodtime',
+    'udar': 'удар',
+    'amedia 1': 'a 1',
+    'amedia 2': 'a 2',
+    'kinoliving': 'киноливинг',
+    'видеокассета': 'vhs ka',
+    'телеканал 360': '360',
+    '365 дней': '365 дней тв',
+    'magnat': 'магнат',
+    'наука 2 0': 'наука',
+    'техно 24': 'т 24',
+    'top secret': 'совершенно секретно',
+    'bridge tv': 'bridge',
+    'bridge tv classic': 'bridge classic',
+    'bridge tv hits': 'bridge hits',
+    'bridge tv русский хит': 'bridge русский хит',
+    'vostok tv': 'восток тв',
+    'жара tv': 'жара',
+    'ru tv': 'ру тв',
+    'musicbox russia': 'music box russian',
+    'women s magazine': 'женский журнал',
+    'zooпарк': 'зоопарк',
+    'rtg': 'rtg tv',
+  };
+  static final _quality = RegExp(
+    r'(?:^| )(?:hd|fhd|uhd|sd|[48] ?[kк]|(?:720|1080|2160)(?: ?p)?)(?= |$)',
+  );
 
-    final absorbed = <String>{};
-    final extra = <String, List<StreamVariant>>{};
-
-    for (final ch in list) {
-      if (!isOtt(ch.name)) continue;
-      final cleanName = cleanOtt(ch.name);
-      final baseKey = _channelKey(cleanName);
-      final target = nonOttByKey[baseKey];
-      if (target == null) continue;
-
-      absorbed.add(ch.key);
-      extra
-          .putIfAbsent(target.key, () => [])
-          .addAll(
-            ch.variants.map(
-              (v) => StreamVariant(
-                url: v.url,
-                sourceName: '${v.sourceName} (OTT)',
-                kind: v.kind,
-                userAgent: v.userAgent,
-                referer: v.referer,
-                clearKey: v.clearKey,
-                catchup: v.catchup,
-                catchupDays: v.catchupDays,
-                isOtt: true,
-              ),
-            ),
-          );
-    }
-
-    return list.where((ch) => !absorbed.contains(ch.key)).map((ch) {
-      final additional = extra[ch.key];
-      if (additional == null || additional.isEmpty) return ch;
-      return ch.copyWith(variants: [...ch.variants, ...additional]);
-    }).toList();
+  static String _family(String name) {
+    final key = _channelKey(cleanOtt(name))
+        .replaceAll(_quality, ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final index = _slots[key];
+    return index == null ? _aliases[key] ?? key : _standard[index].first;
   }
 
-  static List<Channel> _hideSd(List<Channel> list) {
-    final byLoose = <String, List<Channel>>{};
+  static List<Channel> _consolidate(
+    List<Channel> list,
+    ArrangerOptions options,
+  ) {
+    final groups = <(String, int, bool), List<Channel>>{};
     for (final ch in list) {
-      byLoose.putIfAbsent(_looseKey(ch.name), () => []).add(ch);
+      final family = _family(ch.name);
+      final tier = isUhd(ch.name)
+          ? 2
+          : !options.hideSdDuplicates && isHd(ch.name)
+          ? 1
+          : 0;
+      final key = (
+        family.isEmpty ? ch.key : family,
+        tier,
+        !options.mergeOtt && isOtt(ch.name),
+      );
+      groups.putIfAbsent(key, () => []).add(ch);
     }
-
-    final absorbed = <String>{};
-    final extra = <String, List<StreamVariant>>{};
-
-    for (final group in byLoose.values) {
-      if (group.length < 2) continue;
-      final hd = group.where((c) => isHd(c.name)).toList();
-      if (hd.isEmpty) continue;
-      final best = hd.firstWhere((c) => !isUhd(c.name), orElse: () => hd.first);
-      final sd = group.where((c) => !isHd(c.name)).toList();
-      if (sd.isEmpty) continue;
-
-      for (final s in sd) {
-        absorbed.add(s.key);
-        extra.putIfAbsent(best.key, () => []).addAll(s.variants);
-      }
-    }
-
-    return list.where((ch) => !absorbed.contains(ch.key)).map((ch) {
-      final additional = extra[ch.key];
-      if (additional == null || additional.isEmpty) return ch;
-      final seen = <String>{...ch.variants.map((v) => v.url)};
-      final added = <StreamVariant>[];
-      for (final v in additional) {
-        if (!seen.contains(v.url)) {
-          seen.add(v.url);
-          added.add(v);
+    return groups.values.map((group) {
+      if (group.length == 1) return group.first;
+      // Keep quality provenance until selection: an SD URL need not contain "SD".
+      final hd = group
+          .where(
+            (ch) => isHd(ch.name) && ch.variants.any((v) => !_isExplicitSd(v)),
+          )
+          .toList();
+      final selected = options.hideSdDuplicates && hd.isNotEmpty ? hd : group;
+      final base = selected.firstWhere(
+        (ch) => !isOtt(ch.name),
+        orElse: () => selected.first,
+      );
+      final seen = <String>{};
+      final variants = <StreamVariant>[];
+      for (final ch in selected) {
+        final ott = isOtt(ch.name) && !isOtt(base.name);
+        for (final v in ch.variants) {
+          if (!seen.add(v.url)) continue;
+          variants.add(
+            !ott || isOtt(v.sourceName)
+                ? v
+                : StreamVariant(
+                    url: v.url,
+                    sourceName: '${v.sourceName} (OTT)',
+                    kind: v.kind,
+                    userAgent: v.userAgent,
+                    referer: v.referer,
+                    clearKey: v.clearKey,
+                    catchup: v.catchup,
+                    catchupDays: v.catchupDays,
+                    isOtt: true,
+                  ),
+          );
         }
       }
-      return ch.copyWith(variants: [...ch.variants, ...added]);
+      return base.copyWith(variants: variants);
     }).toList();
   }
+
+  static final _sports = RegExp(r'^(?:спорт|sports?\b)');
+  static final _movies = RegExp(
+    r'^(?:кино|фильм|сериал|movies?\b|films?\b|cinema\b)',
+  );
 
   static List<Channel> _order(List<Channel> list, bool preferMaxQuality) {
-    final prioritized = <Channel>[];
-    final remaining = List<Channel>.from(list);
-
-    for (final aliases in _standard) {
-      final candidateIndices = <int>[];
-      for (var i = 0; i < remaining.length; i++) {
-        final lk = _looseKey(remaining[i].name);
-        if (aliases.contains(lk)) {
-          candidateIndices.add(i);
-        }
-      }
-
-      if (candidateIndices.isNotEmpty) {
-        if (preferMaxQuality) {
-          candidateIndices.sort((a, b) {
-            final hdA = isHd(remaining[a].name) ? 1 : 0;
-            final hdB = isHd(remaining[b].name) ? 1 : 0;
-            return hdB.compareTo(hdA); // HD версия первой!
-          });
-        }
-        final chosenIdx = candidateIndices.first;
-        prioritized.add(remaining.removeAt(chosenIdx));
+    final buttons = List<Channel?>.filled(_standard.length, null);
+    final sports = <Channel>[];
+    final movies = <Channel>[];
+    final rest = <String, List<Channel>>{};
+    for (final ch in list) {
+      final index = _slots[_family(ch.name)];
+      if (index == null) continue;
+      final current = buttons[index];
+      if (current == null ||
+          (isHd(current.name) != preferMaxQuality &&
+              isHd(ch.name) == preferMaxQuality)) {
+        buttons[index] = ch;
       }
     }
-
-    return [...prioritized, ...remaining];
+    final first = buttons.nonNulls.toList();
+    final used = first.map((ch) => ch.key).toSet();
+    for (final ch in list) {
+      if (used.contains(ch.key)) continue;
+      final group = ch.group.trim().toLowerCase();
+      if (_sports.hasMatch(group)) {
+        sports.add(ch);
+      } else if (_movies.hasMatch(group)) {
+        movies.add(ch);
+      } else {
+        rest.putIfAbsent(group, () => []).add(ch);
+      }
+    }
+    return [...first, ...sports, ...movies, ...rest.values.expand((g) => g)];
   }
 }

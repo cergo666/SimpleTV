@@ -10,6 +10,36 @@ import kotlin.test.assertTrue
 
 class PlaylistRepositoryTest {
     @Test
+    fun bundledChannelOrderAndResolution() =
+        runBlocking {
+            val dir = Files.createTempDirectory("simpletv-channel-order-").toFile()
+            try {
+                val settings = Settings(JsonSettingsStore(File(dir, "settings.json")))
+                val assets = File("../desktop/assets")
+                val repo = PlaylistRepository(dir, settings, assetStreamResolver = { path -> File(assets, path).inputStream() })
+                val list = ChannelArranger.arrange(repo.loadMerged(), ChannelArranger.Options(true, true, true))
+                assertEquals("Россия 1 HD", list[1].name)
+                assertEquals("Матч! HD", list[2].name)
+                assertEquals(1, list.count { it.name in setOf("UDAR HD", "УДАР HD") })
+                assertEquals("Кино", list.single { it.name == "FilmBox" }.group)
+                assertEquals(2, list[1].variants.count { it.sourceId == "wink" })
+                assertEquals(2, list[2].variants.count { it.sourceId == "wink" })
+                assertTrue(list[1].variants.none { "/CH_RUSSIA1/" in it.url })
+                assertTrue(list[2].variants.none { "/CH_MATCHTV/" in it.url })
+                assertTrue(list.none { it.key in setOf("матч тв", "матч", "матч hd отт") })
+                assertTrue(list[19].name.startsWith("МУЗ-ТВ", ignoreCase = true))
+                val rest = list.drop(20)
+                val sports = rest.takeWhile { it.group.startsWith("Спорт") }
+                val movies = rest.drop(sports.size).takeWhile { it.group == "Кино" }
+                assertTrue(sports.size > 10 && movies.size > 30)
+                assertEquals(sports, rest.filter { it.group.startsWith("Спорт") })
+                assertEquals(movies, rest.filter { it.group == "Кино" })
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
     fun onlineSnapshotAddsChannelsAndArchiveWithoutReplacingBundledMetadata() =
         runBlocking {
             val dir = Files.createTempDirectory("simpletv-playlist-merge-").toFile()

@@ -332,19 +332,20 @@ open class PlaylistRepository(
                         load(src.id)
                     }
                 for (ch in channels) {
-                    // Keep existing favourites and EPG links when displaying the corrected HD label.
-                    val nameKey = Text.channelKey(ch.name)
-                    val key =
-                        if (src.id in cultureHdSources && nameKey == "россия к hd") {
-                            "россия к"
-                        } else {
-                            nameKey
-                        }
+                    val key = Text.channelKey(ch.name)
                     byKey.getOrPut(key) { ArrayList() } += ch
                 }
             }
             var n = 0
-            byKey.map { (key, list) ->
+            // Preserve the saved HD key without mixing lower-resolution streams into it.
+            val cultureHd = byKey["россия к hd"]?.any { it.variant.sourceId in cultureHdSources } == true
+            byKey.map { (nameKey, list) ->
+                val key =
+                    when {
+                        cultureHd && nameKey == "россия к hd" -> "россия к"
+                        cultureHd && nameKey == "россия к" -> "россия к sd"
+                        else -> nameKey
+                    }
                 val first = list.first()
                 Channel(
                     key = key,

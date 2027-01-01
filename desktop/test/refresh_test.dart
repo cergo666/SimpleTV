@@ -88,6 +88,54 @@ void main() {
     },
   );
 
+  test('Standard slots, sports and cinema use distinct HD feeds', () async {
+    final repo = PlaylistRepository(cacheDirectory: cacheDirectory);
+    final list = await repo.loadCached(
+      Defaults.sources,
+      const ArrangerOptions(),
+    );
+    final russia = list[1];
+    expect(russia.name, 'Россия 1 HD');
+    expect(russia.variants.any((v) => v.url.contains('/CH_RUSSIA1/')), isFalse);
+    expect(
+      russia.variants.where((v) => v.kind == StreamKind.wink),
+      hasLength(2),
+    );
+    expect(russia.variants[1].sourceName, 'Wink TV (OTT)');
+    expect(list[2].name, 'Матч! HD');
+    expect(
+      list.where((c) => ['UDAR HD', 'УДАР HD'].contains(c.name)),
+      hasLength(1),
+    );
+    expect(list.singleWhere((c) => c.name == 'FilmBox').group, 'Кино');
+    expect(
+      list.where((c) => ['матч тв', 'матч', 'матч hd отт'].contains(c.key)),
+      isEmpty,
+    );
+    expect(
+      list[2].variants.any((v) => v.url.contains('/CH_MATCHTV/')),
+      isFalse,
+    );
+    expect(
+      list[2].variants.where((v) => v.kind == StreamKind.wink),
+      hasLength(2),
+    );
+    expect(list.any((c) => c.name == 'Матч! Премьер HD'), isTrue);
+    expect(list[19].name.toLowerCase(), startsWith('муз-тв'));
+    final rest = list.skip(20).toList();
+    final sport = rest.takeWhile((c) => c.group.startsWith('Спорт')).length;
+    final movies = rest.skip(sport).takeWhile((c) => c.group == 'Кино').length;
+    expect(sport, greaterThan(10));
+    expect(movies, greaterThan(30));
+    expect(
+      rest
+          .skip(sport + movies)
+          .where((c) => c.group.startsWith('Спорт') || c.group == 'Кино'),
+      isEmpty,
+    );
+    expect(list.map((c) => c.number), List.generate(list.length, (i) => i + 1));
+  });
+
   test('Built-in playlists load offline and slot #3 is Матч ТВ', () async {
     final repo = PlaylistRepository(cacheDirectory: cacheDirectory);
     final sources = Defaults.sources
@@ -110,10 +158,7 @@ void main() {
     final first = channels[0].variants;
     expect(channels[5].name, 'Россия К HD');
     expect(channels[5].key, 'россия к');
-    expect(channels[5].variants.map((v) => v.sourceName), [
-      'Beeline',
-      'Wink TV',
-    ]);
+    expect(channels[5].variants.map((v) => v.sourceName), ['Beeline']);
     expect(first.take(4).map((variant) => variant.sourceName), [
       'Beeline',
       'Beeline',
@@ -279,7 +324,6 @@ https://example.invalid/online.mpd
       );
       expect(channels[5].variants.map((variant) => variant.sourceName), [
         'Beeline',
-        'Wink TV',
         'Витрина ТВ',
       ]);
     },

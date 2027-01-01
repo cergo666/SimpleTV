@@ -47,7 +47,7 @@ class TextHelper {
     var str = sb.toString();
     // "ᴴᴰ" даёт "hd" вплотную к имени — отделяем, если слиплось
     str = str.replaceAllMapped(
-      RegExp(r'([^ ])(hd|fhd|uhd)$'),
+      RegExp(r'([^ fu])(hd)$'),
       (m) => '${m[1]} ${m[2]}',
     );
     // Разделяем буквы и цифры пробелом: "тв3" -> "тв 3", "24тв" -> "24 тв"

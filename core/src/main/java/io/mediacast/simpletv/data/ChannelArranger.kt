@@ -81,19 +81,19 @@ object ChannelArranger {
         return uhdRegex.containsMatchIn(k) || hdRegex.containsMatchIn(k)
     }
 
-    private val uhdRegex = Regex("""\b(4k|uhd|2160p?|8k)\b""")
-    private val hdRegex = Regex("""\b(hd|fhd|1080p?|720p?)\b""")
+    private val uhdRegex = Regex("""(?:^| )(?:[48] ?[kк]|uhd|2160(?: ?p)?)(?: |$)""")
+    private val hdRegex = Regex("""\b(hd|fhd|1080(?: ?p)?|720(?: ?p)?)\b""")
 
     /** "Первый канал HD (OTT)", "ТНТ (OTT)", "СТС OTT", "Ю [OTT]". */
-    private val ottRegex = Regex("""(?i)\b(ott)\b""")
-    private val ottMarkerRegex = Regex("""(?i)\s*[\(\[]?\s*ott\s*[\)\]]?""")
+    private val ottRegex = Regex("""(?iu)(?<![\p{L}\d])(?:ott|отт)(?![\p{L}\d])""")
+    private val ottMarkerRegex = Regex("""(?iu)\s*[(\[]?\s*(?<![\p{L}\d])(?:ott|отт)(?![\p{L}\d])\s*[)\]]?""")
 
     fun isOtt(name: String): Boolean = ottRegex.containsMatchIn(name)
 
     fun cleanOtt(name: String): String =
         name
             .replace(ottMarkerRegex, " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(spaces, " ")
             .trim()
 
     private fun variantScore(v: StreamVariant): Int {
@@ -117,7 +117,7 @@ object ChannelArranger {
             else -> 3
         }
 
-    private val sdPath = Regex("""/(?:ch_[^/]*sd|sd)(?:/|$)""", RegexOption.IGNORE_CASE)
+    private val sdPath = Regex("""/(?:ch_[^/]*sd|sd)(?:[_.-]|/|$)""", RegexOption.IGNORE_CASE)
 
     private fun isExplicitSd(v: StreamVariant): Boolean = sdPath.containsMatchIn(v.url.substringBefore('?').substringBefore('#'))
 
@@ -128,8 +128,7 @@ object ChannelArranger {
         var out = list
         if (o.hideAdult) out = out.filter { !isAdult(it.name, it.group) }
         if (o.hideTimezones) out = out.filter { !isOtherTimezone(it.name) }
-        if (o.mergeOtt) out = mergeOtt(out)
-        if (o.hideSdDuplicates) out = hideSd(out)
+        out = consolidate(out, o)
         if (o.standardOrder) out = order(out, o.preferMaxQuality)
         val order =
             compareBy<StreamVariant> { sourcePriority(it) }
@@ -147,95 +146,115 @@ object ChannelArranger {
         return out.mapIndexed { i, ch -> ch.copy(number = i + 1) }
     }
 
-    /**
-     * Каналы с пометкой «OTT» объединяются с одноимёнными основными версиями:
-     * их потоки становятся резервными источниками (с пометкой "(OTT)").
-     */
-    private fun mergeOtt(list: List<Channel>): List<Channel> {
-        val nonOttByKey = list.filter { !isOtt(it.name) }.associateBy { it.key }
-        if (nonOttByKey.isEmpty()) return list
+    private val slots = standard.flatMapIndexed { index, aliases -> aliases.map { it to index } }.toMap()
+    private val aliases =
+        mapOf(
+            "иллюзион +" to "иллюзион+",
+            "феникс плюс кино" to "феникс+ кино",
+            "настоящее страшное тв" to "настоящее страшное телевидение",
+            "кухня тв" to "кухня",
+            "fashion tv" to "fashiontv",
+            "food time" to "foodtime",
+            "udar" to "удар",
+            "amedia 1" to "a 1",
+            "amedia 2" to "a 2",
+            "kinoliving" to "киноливинг",
+            "видеокассета" to "vhs ka",
+            "телеканал 360" to "360",
+            "365 дней" to "365 дней тв",
+            "magnat" to "магнат",
+            "наука 2 0" to "наука",
+            "техно 24" to "т 24",
+            "top secret" to "совершенно секретно",
+            "bridge tv" to "bridge",
+            "bridge tv classic" to "bridge classic",
+            "bridge tv hits" to "bridge hits",
+            "bridge tv русский хит" to "bridge русский хит",
+            "vostok tv" to "восток тв",
+            "жара tv" to "жара",
+            "ru tv" to "ру тв",
+            "musicbox russia" to "music box russian",
+            "women s magazine" to "женский журнал",
+            "zooпарк" to "зоопарк",
+            "rtg" to "rtg tv",
+        )
+    private val quality = Regex("""(?:^| )(?:hd|fhd|uhd|sd|[48] ?[kк]|(?:720|1080|2160)(?: ?p)?)(?= |$)""")
+    private val spaces = Regex("""\s+""")
 
-        val absorbed = HashSet<String>()
-        val extra = HashMap<String, MutableList<StreamVariant>>()
+    // Use whole channel names, never prefixes such as "Матч" in "Матч! Арена".
+    private fun family(name: String): String {
+        val key =
+            Text
+                .channelKey(cleanOtt(name))
+                .replace(quality, " ")
+                .replace(spaces, " ")
+                .trim()
+        return slots[key]?.let { standard[it].first() } ?: aliases[key] ?: key
+    }
 
-        for (ch in list) {
-            if (!isOtt(ch.name)) continue
-            val cleanName = cleanOtt(ch.name)
-            val baseKey = Text.channelKey(cleanName)
-            val target = nonOttByKey[baseKey] ?: continue
-
-            absorbed += ch.key
-            val targetVariants = extra.getOrPut(target.key) { ArrayList() }
-            ch.variants.forEach { v ->
-                val label =
-                    if (v.sourceName.contains("ott", ignoreCase = true)) {
-                        v.sourceName
-                    } else {
-                        "${v.sourceName} (OTT)"
+    private fun consolidate(
+        list: List<Channel>,
+        o: Options,
+    ): List<Channel> {
+        val groups =
+            list.groupBy { ch ->
+                val tier =
+                    when {
+                        isUhd(ch.name) -> 2
+                        !o.hideSdDuplicates && isHd(ch.name) -> 1
+                        else -> 0
                     }
-                targetVariants += v.copy(sourceName = label)
+                Triple(family(ch.name).ifEmpty { ch.key }, tier, !o.mergeOtt && isOtt(ch.name))
             }
-        }
-
-        if (absorbed.isEmpty()) return list
-
-        return list.filter { it.key !in absorbed }.map { ch ->
-            val add = extra[ch.key]
-            if (add != null) {
-                ch.copy(variants = (ch.variants + add).distinctBy { it.url })
-            } else {
-                ch
-            }
+        return groups.values.map { group ->
+            if (group.size == 1) return@map group.first()
+            // Keep quality provenance until selection: an SD URL need not contain "SD".
+            val hd = group.filter { isHd(it.name) && it.variants.any { v -> !isExplicitSd(v) } }
+            val selected = if (o.hideSdDuplicates && hd.isNotEmpty()) hd else group
+            val base = selected.firstOrNull { !isOtt(it.name) } ?: selected.first()
+            val variants =
+                selected.flatMap { ch ->
+                    if (!isOtt(ch.name) || isOtt(base.name)) {
+                        ch.variants
+                    } else {
+                        ch.variants.map { v ->
+                            if (isOtt(v.sourceName)) v else v.copy(sourceName = "${v.sourceName} (OTT)")
+                        }
+                    }
+                }
+            base.copy(variants = variants.distinctBy { it.url })
         }
     }
 
-    /**
-     * Если есть HD-версия канала, SD-версию не показываем, но её потоки становятся
-     * резервными источниками HD-канала (переключение при ошибке и вручную).
-     */
-    private fun hideSd(list: List<Channel>): List<Channel> {
-        val byLoose = list.groupBy { Text.looseKey(it.name) }
-        val absorbed = HashSet<String>()
-        val extra = HashMap<String, List<StreamVariant>>()
-        for ((_, group) in byLoose) {
-            if (group.size < 2) continue
-            val (hd, sd) = group.partition { isHd(it.name) }
-            if (hd.isEmpty()) continue
-            val best = hd.firstOrNull { !isUhd(it.name) } ?: hd.first()
-            if (sd.isEmpty()) continue
-            sd.forEach { absorbed += it.key }
-            extra[best.key] = sd.flatMap { it.variants }
-        }
-        if (absorbed.isEmpty()) return list
-        return list.filter { it.key !in absorbed }.map { ch ->
-            extra[ch.key]?.let { add -> ch.copy(variants = (ch.variants + add).distinctBy { it.url }) } ?: ch
-        }
-    }
+    private val sports = Regex("""^(?:спорт|sports?\b)""")
+    private val movies = Regex("""^(?:кино|фильм|сериал|movies?\b|films?\b|cinema\b)""")
 
     private fun order(
         list: List<Channel>,
         preferMaxQuality: Boolean,
     ): List<Channel> {
-        val slots = arrayOfNulls<Channel>(standard.size)
-        val extras = ArrayList<Channel>()
-        val rest = ArrayList<Channel>()
-        // Stable partition evaluates quality once per channel instead of per comparison.
-        val (preferred, fallback) = list.partition { isHd(it.name) == preferMaxQuality }
-        val candidates = preferred + fallback
-        val ranked = HashSet<String>()
-        for (ch in candidates) {
-            val k = Text.looseKey(ch.name)
-            val i = standard.indexOfFirst { k in it }
-            if (i < 0) continue
-            ranked += ch.key
-            if (slots[i] == null && !Regex(""" (ott|orig) """).containsMatchIn(Text.channelKey(ch.name))) slots[i] = ch
-        }
+        val buttons = arrayOfNulls<Channel>(standard.size)
+        val sportsChannels = ArrayList<Channel>()
+        val movieChannels = ArrayList<Channel>()
+        val rest = LinkedHashMap<String, MutableList<Channel>>()
         for (ch in list) {
-            when {
-                ch.key !in ranked -> rest += ch
-                slots.none { it?.key == ch.key } -> extras += ch
+            val i = slots[family(ch.name)] ?: continue
+            val current = buttons[i]
+            if (current == null || (isHd(current.name) != preferMaxQuality && isHd(ch.name) == preferMaxQuality)) {
+                buttons[i] = ch
             }
         }
-        return slots.filterNotNull() + extras + rest
+        val first = buttons.filterNotNull()
+        val used = first.mapTo(HashSet()) { it.key }
+        for (ch in list) {
+            if (ch.key in used) continue
+            val group = ch.group.trim().lowercase()
+            when {
+                sports.containsMatchIn(group) -> sportsChannels += ch
+                movies.containsMatchIn(group) -> movieChannels += ch
+                else -> rest.getOrPut(group) { ArrayList() } += ch
+            }
+        }
+        return first + sportsChannels + movieChannels + rest.values.flatten()
     }
 }

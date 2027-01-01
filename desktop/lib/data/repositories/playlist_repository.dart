@@ -533,17 +533,13 @@ class PlaylistRepository {
     final grouped = <String, List<ParsedSourceChannel>>{};
     for (final source in sortedSources.where((source) => source.enabled)) {
       for (final p in _channelsFor(source)) {
-        // Keep the saved channel key when displaying the corrected HD label.
-        final k =
-            (p.variant.kind == StreamKind.beeline ||
-                    const {'smotrim', 'vitrina'}.contains(source.id)) &&
-                p.normalizedName == 'россия к hd'
-            ? 'россия к'
-            : p.normalizedName.toLowerCase();
+        final k = p.normalizedName.toLowerCase();
         grouped.putIfAbsent(k, () => []).add(p);
       }
     }
 
+    // Keep the legacy HD key, but never mix the plain and HD entries.
+    final cultureHd = grouped.containsKey('россия к hd');
     final merged = <Channel>[];
     for (final entry in grouped.entries) {
       final items = entry.value;
@@ -570,7 +566,11 @@ class PlaylistRepository {
 
       merged.add(
         Channel(
-          key: entry.key,
+          key: switch (entry.key) {
+            'россия к hd' => 'россия к',
+            'россия к' when cultureHd => 'россия к sd',
+            _ => entry.key,
+          },
           name: first.rawName,
           group: group,
           logoUrl: items.map((item) => item.logoUrl).nonNulls.firstOrNull,
